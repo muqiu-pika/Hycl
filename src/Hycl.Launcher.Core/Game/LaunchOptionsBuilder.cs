@@ -79,7 +79,14 @@ public static class LaunchOptionsBuilder
             PreferredIpStack = config.PreferredIpStack,
             PreLaunchCommand = config.PreLaunchCommand,
             PreLaunchCommandWait = config.PreLaunchCommandWait,
-            ServerToEnter = instanceSettings?.ServerToEnter.Trim() ?? ""
+            ServerToEnter = instanceSettings?.ServerToEnter.Trim() ?? "",
+            // 让 Minecraft 游戏内语言跟随启动器界面语言：zh-Hans→zh_cn，en-US→en_us。
+            UiGameLanguage = config.UiLanguage switch
+            {
+                "zh-Hans" => "zh_cn",
+                "en-US" => "en_us",
+                _ => ""
+            }
         };
     }
 }

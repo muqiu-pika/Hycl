@@ -103,6 +103,12 @@ public sealed class LaunchOptions
 
     /// <summary>首次启动要写入 options.txt 的全局游戏内设置；null 表示不修改游戏内设置。</summary>
     public GameSettingsConfig? GameSettings { get; init; }
+
+    /// <summary>
+    /// 启动器界面语言对应的 Minecraft 语言码（zh_cn / en_us）；空字符串表示不做联动。
+    /// 非空时每次启动强制写入 options.txt，使游戏内语言与启动器界面语言保持一致。
+    /// </summary>
+    public string UiGameLanguage { get; init; } = "";
 }
 
 public sealed class GameSession : IDisposable
@@ -391,16 +397,22 @@ public sealed class LaunchService
 
         // options.txt 语言/字体按版本自动修正（对应 PCL-CE McLaunchLanguage：旧版大写区域码、
         // 1.0 以下 none、中文等非拉丁语言强制 Unicode 字体；版本隔离时修正实例目录内的 options.txt）
+        // 语言来源优先取「启动器界面语言映射」UiGameLanguage，使游戏内语言与启动器保持一致；
+        // 未启用联动（空串）时回退到游戏语言设置，最终兜底 zh_cn。
         var optionsPath = Path.Combine(
             string.IsNullOrWhiteSpace(options.InstanceDirectory)
                 ? gameDirectory
                 : Path.GetFullPath(options.InstanceDirectory),
             "options.txt");
+        var desiredLanguage = string.IsNullOrWhiteSpace(options.UiGameLanguage)
+            ? options.GameSettings?.Language ?? "zh_cn"
+            : options.UiGameLanguage;
         OptionsLanguageFixer.Apply(
             optionsPath,
             OptionsLanguageFixer.ParseReleaseTime(resolved.Info.ReleaseTime),
-            "zh_cn",
-            _logger);
+            desiredLanguage,
+            _logger,
+            force: !string.IsNullOrWhiteSpace(options.UiGameLanguage));
 
         // 合并 launcher_profiles.json（对应 PCL-CE McLaunchPrerun 的 profiles 合并）：
         // 正版/离线档案写入游戏根目录，损坏时备份重建；离线账号的 uuid 与游戏参数一致

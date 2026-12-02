@@ -25,12 +25,15 @@ public static class OptionsLanguageFixer
     /// <param name="releaseTime">版本发布时间（version.json 的 releaseTime）；无法获取时传 null，按新版格式处理。</param>
     /// <param name="defaultLanguage">lang 缺失/未配置时写入的语言（应传启动器当前语言，中文 Windows 用户为 zh_cn）。</param>
     /// <param name="logger">可选日志。</param>
+    /// <param name="force">为 true 时无视「已有存档」判断，强制把 lang 覆盖为 defaultLanguage
+    /// （用于「游戏语言跟随启动器界面语言」联动：切换界面语言后下次启动即生效）。</param>
     /// <returns>是否发生了修改并写回文件。</returns>
     public static bool Apply(
         string optionsFilePath,
         DateTime? releaseTime,
         string defaultLanguage = "zh_cn",
-        LauncherLogger? logger = null)
+        LauncherLogger? logger = null,
+        bool force = false)
     {
         try
         {
@@ -52,7 +55,8 @@ public static class OptionsLanguageFixer
                                  || string.Equals(currentLang, "none", StringComparison.OrdinalIgnoreCase);
             var optionsDirectory = Path.GetDirectoryName(Path.GetFullPath(optionsFilePath))!;
             var hasExistingSaves = Directory.Exists(Path.Combine(optionsDirectory, "saves"));
-            var shouldUseDefault = isUnconfigured || !hasExistingSaves;
+            // force=true 时不考虑存档，始终采用启动器传入的语言（联动场景）
+            var shouldUseDefault = force || isUnconfigured || !hasExistingSaves;
 
             var requiredLang = ResolveLanguage(
                 shouldUseDefault ? defaultLanguage : currentLang, releaseTime);
