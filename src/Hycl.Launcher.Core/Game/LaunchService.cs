@@ -633,6 +633,34 @@ public sealed class LaunchService
             ? gameDirectory
             : Path.GetFullPath(options.InstanceDirectory);
 
+        // NeoForge（以及部分 Forge 变体）的启动参数里带
+        //   -DignoreList=client-extra,${version_name}.jar
+        // 其意图是把「父版本原版 client jar」从 BootstrapLauncher 的模块层里排除，
+        // 因为加载器自带的 patch/srg client 已经包含同一份游戏代码；两者都导出
+        // net.minecraft.data 时 JPMS 会报
+        //   Modules minecraft and _1._21._8 export package net.minecraft.data to module neoforge
+        // 进而以退出码 1 崩溃。
+        // 官方启动器里 ${version_name} 是版本 JSON 的 id（如 neoforge-21.8.57），
+        // 而 Hycl 把它填成实例目录名（如 1.21.8-neoforge），二者都不等于实际被加进
+        // classpath 的 vanilla 客户端文件名 1.21.8.jar，于是 vanilla jar 没被忽略，
+        // 触发上述模块冲突。这里用解析出的真实 client jar 文件名补一条兜底忽略项，
+        // 保证只排除 vanilla jar、不触碰任何真正的 mod jar。
+        var ignoreListExtra = "";
+        if (info.Arguments?.Jvm is { Count: > 0 } jvmEntries)
+        {
+            var needsClientJarIgnore = jvmEntries
+                .SelectMany(entry => entry.Values)
+                .Any(value => value.Contains("${version_name}.jar", StringComparison.Ordinal));
+            if (needsClientJarIgnore)
+            {
+                var clientJarName = Path.GetFileName(resolved.ClientJarPath);
+                if (!string.IsNullOrEmpty(clientJarName))
+                {
+                    ignoreListExtra = "," + clientJarName;
+                }
+            }
+        }
+
         return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             ["auth_player_name"] = options.PlayerName,
@@ -655,7 +683,8 @@ public sealed class LaunchService
             ["resolution_height"] = height.ToString(),
             ["user_properties"] = "{}",
             ["clientid"] = options.AuthClientId,
-            ["auth_xuid"] = options.AuthXuid
+            ["auth_xuid"] = options.AuthXuid,
+            ["ignore_client_jar"] = ignoreListExtra
         };
     }
 
@@ -803,7 +832,17 @@ public sealed class LaunchService
                     hasClassPath = true;
                 }
 
-                arguments.Add(Substitute(value, placeholders));
+                var substituted = Substitute(value, placeholders);
+                // 把父版本 vanilla client jar 补进 BootstrapLauncher 的 ignoreList，
+                // 避免它与 NeoForge 的 srg client 同时导出 net.minecraft.data 触发 JPMS 冲突。
+                if (substituted.StartsWith("-DignoreList=", StringComparison.Ordinal)
+                    && placeholders.TryGetValue("ignore_client_jar", out var extra)
+                    && !string.IsNullOrEmpty(extra))
+                {
+                    substituted += extra;
+                }
+
+                arguments.Add(substituted);
             }
         }
 
