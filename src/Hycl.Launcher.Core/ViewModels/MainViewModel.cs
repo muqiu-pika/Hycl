@@ -152,6 +152,10 @@ public partial class MainViewModel : ObservableObject
 
         // 个性化背景：跟随设置页的背景图片/不透明度变化实时刷新主窗口背景层
         Settings.BackgroundChanged += (_, _) => ApplyBackgroundFromConfig();
+
+        // 页面随窗口放大：设置项变化立即生效（主窗口据此重新应用缩放层）
+        Settings.PageScalingChanged += (_, enabled) => PageScalingEnabled = enabled;
+        PageScalingEnabled = services.Config.EnablePageScaling;
         ApplyBackgroundFromConfig();
         // 下载页底部任务条整块可点击，进入与悬浮图标相同的独立进度页
         Download.OpenProgressRequested += (_, _) => OpenDownloadProgress();
@@ -227,6 +231,10 @@ public partial class MainViewModel : ObservableObject
         _ = Launch.RefreshSkinsAsync();
         PerfTrace.Mark("main_vm_ctor_done");
     }
+
+    /// <summary>是否让页面内容随窗口等比放大（高分辨率屏幕下避免内容缩在中间、四周全是留白）。</summary>
+    [ObservableProperty]
+    private bool _pageScalingEnabled = true;
 
     /// <summary>是否显示右下角悬浮下载按钮：有任务在进行、不在下载页且未打开独立进度页。</summary>
     public bool ShowFloatingDownload =>

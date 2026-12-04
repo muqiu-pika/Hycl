@@ -180,6 +180,9 @@ public partial class SettingsPageViewModel : ObservableObject
     /// <summary>背景图片变化事件（主窗口订阅后刷新背景层）。</summary>
     public event EventHandler? BackgroundChanged;
 
+    /// <summary>「页面随窗口放大」开关变化事件（主窗口订阅后立即重新应用缩放层）。</summary>
+    public event EventHandler<bool>? PageScalingChanged;
+
     /// <summary>UI 注入的背景图片选择器。</summary>
     public Func<Task<string?>>? ImagePicker { get; set; }
 
@@ -345,6 +348,9 @@ public partial class SettingsPageViewModel : ObservableObject
     private ToggleRowViewModel? _minimizeAfterLaunchRow;
     private ToggleRowViewModel? _showOutputRow;
     private ToggleRowViewModel? _animationsRow;
+
+    /// <summary>「页面随窗口放大」开关（高分辨率屏幕下的整页缩放）。</summary>
+    private ToggleRowViewModel? _pageScalingRow;
 
     public SettingsPageViewModel(LauncherServices services, Action<string>? toast = null, Action? restartApp = null)
     {
@@ -744,7 +750,10 @@ public partial class SettingsPageViewModel : ObservableObject
                     config.AccentColor.Length == 0 ? "default" : config.AccentColor,
                     AccentSwatches.Select(swatch => (swatch.Id, swatch.Color)).ToArray()),
                 _animationsRow = new ToggleRowViewModel("启动动画", config.EnableAnimations),
-                new TextLineRowViewModel("主题色与界面主题实时生效；主题色选择「默认」恢复内置配色。")
+                _pageScalingRow = new ToggleRowViewModel("页面随窗口放大", config.EnablePageScaling),
+                new TextLineRowViewModel("主题色与界面主题实时生效；主题色选择「默认」恢复内置配色。"),
+                new TextLineRowViewModel("「页面随窗口放大」在高分辨率屏幕上把整页按窗口尺寸等比放大，"
+                    + "避免内容缩在中间、四周全是留白；关掉则保持固定的信息密度。")
             ]),
             new SettingCardViewModel("背景图片",
             [
@@ -1487,6 +1496,13 @@ public partial class SettingsPageViewModel : ObservableObject
         if (_animationsRow is not null)
         {
             config.EnableAnimations = _animationsRow.IsOn;
+        }
+
+        if (_pageScalingRow is not null && config.EnablePageScaling != _pageScalingRow.IsOn)
+        {
+            config.EnablePageScaling = _pageScalingRow.IsOn;
+            // 立即生效：主窗口订阅该事件后重新应用缩放层，无需重启启动器
+            PageScalingChanged?.Invoke(this, config.EnablePageScaling);
         }
 
         // 游戏内设置：首启动写入 options.txt 的取值

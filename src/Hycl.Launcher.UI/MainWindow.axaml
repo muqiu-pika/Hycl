@@ -99,8 +99,16 @@
                     <!--
                         四个页面一次性挂到这里，之后只切换 IsVisible：
                         与“每次替换 Content”相比，避免了重新挂载导致的样式重算与模板重建。
+
+                        PageScaleHost 在最外层统一放大整页：页面里的字号/内边距/图标都是
+                        900×570 设计稿的固定值，高分辨率屏幕上窗口被拉大后固定值不变，
+                        内容就会缩在中间、周围全是留白。缩放层按窗口尺寸等比放大（上限 1.8），
+                        用布局变换而不是位图拉伸，字形依旧锐利。
                     -->
-                    <Panel Name="PageHost" ClipToBounds="True" />
+                    <c:PageScaleHost Name="PageScale"
+                                     IsScalingEnabled="{Binding PageScalingEnabled}">
+                        <Panel Name="PageHost" ClipToBounds="True" />
+                    </c:PageScaleHost>
 
                     <!-- 轻提示 -->
                     <Border Classes="toast"

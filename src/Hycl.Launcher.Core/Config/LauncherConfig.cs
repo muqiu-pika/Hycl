@@ -146,6 +146,14 @@ public sealed class LauncherConfig
     public bool EnableAnimations { get; set; } = true;
 
     /// <summary>
+    /// 页面内容随窗口等比放大（默认开启）。
+    /// 页面字号/内边距都是 900×570 设计稿的固定值，高分辨率屏幕上窗口被拉大后
+    /// 内容会缩在中间、周围全是留白；开启后整页按窗口尺寸放大（上限 1.8 倍）。
+    /// 关掉即回到固定的设计稿密度。
+    /// </summary>
+    public bool EnablePageScaling { get; set; } = true;
+
+    /// <summary>
     /// 插件清单（Hycl-online online.json）源地址；空 = 使用内置默认源
     /// （HyclOnlineDefaults.DefaultManifestUrls，raw 直链 + ghproxy 镜像）。
     /// </summary>
