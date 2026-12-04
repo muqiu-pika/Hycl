@@ -379,6 +379,10 @@ public sealed partial class InstancesViewModel : ObservableObject, IPageLifecycl
 
     public string DataPacksDirectory => SelectedInstance is null ? "" : Path.Combine(ContentRoot, "datapacks");
 
+    public string SchematicsDirectory => SelectedInstance is null ? "" : Path.Combine(ContentRoot, "schematics");
+
+    public string ScreenshotsDirectory => SelectedInstance is null ? "" : Path.Combine(ContentRoot, "screenshots");
+
     public string SavesDirectory => SelectedInstance is null
         ? ""
         : string.IsNullOrWhiteSpace(EditorSavesDirectory)
@@ -1583,7 +1587,39 @@ public sealed partial class InstancesViewModel : ObservableObject, IPageLifecycl
     private void OpenShaderPacksFolder() => OpenDirectory(ShaderPacksDirectory);
 
     [RelayCommand]
+    private void OpenDataPacksFolder() => OpenDirectory(DataPacksDirectory);
+
+    [RelayCommand]
+    private void OpenSchematicsFolder() => OpenDirectory(SchematicsDirectory);
+
+    [RelayCommand]
+    private void OpenScreenshotsFolder() => OpenDirectory(ScreenshotsDirectory);
+
+    [RelayCommand]
     private void OpenSavesFolder() => OpenDirectory(SavesDirectory);
+
+    /// <summary>
+    /// 存档分区里的「下载地图存档」：带当前实例的版本与实例 Id 跳到下载页「世界」分区，
+    /// 下载完成后自动解压到该实例的 saves 目录（与社区资源其它分区同一套链路）。
+    /// </summary>
+    [RelayCommand]
+    private void DownloadWorlds()
+    {
+        var cleanVersion = MinecraftVersionGuesser.Normalize(SelectedGameVersion) ?? "";
+        DownloadResourceRequested?.Invoke(
+            CompResourceType.World,
+            cleanVersion,
+            "",
+            SelectedInstance?.Id ?? "");
+    }
+
+    /// <summary>投影原理图分区里的「下载新资源」：投影没有社区源，转为打开下载页数据包/世界入口说明。</summary>
+    [RelayCommand]
+    private void DownloadSchematics()
+    {
+        StatusMessage = "投影原理图没有公共下载源：可用「从文件安装」导入 .schematic / .litematic / .nbt，或先把它们放进 schematics 目录。";
+        OpenDirectory(SchematicsDirectory);
+    }
 
     [RelayCommand]
     private void OpenSave(LocalSaveInfo? save)
@@ -2483,6 +2519,9 @@ public sealed partial class InstancesViewModel : ObservableObject, IPageLifecycl
         OnPropertyChanged(nameof(ModsDirectory));
         OnPropertyChanged(nameof(ResourcePacksDirectory));
         OnPropertyChanged(nameof(ShaderPacksDirectory));
+        OnPropertyChanged(nameof(DataPacksDirectory));
+        OnPropertyChanged(nameof(SchematicsDirectory));
+        OnPropertyChanged(nameof(ScreenshotsDirectory));
         OnPropertyChanged(nameof(SavesDirectory));
         OnPropertyChanged(nameof(SavesEmptyText));
     }

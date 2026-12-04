@@ -476,11 +476,12 @@ public sealed partial class CurseForgeClient(CompRequester requester, LauncherLo
     {
         var website = json.Links?.WebsiteUrl ?? "";
         // PCL-CE：CurseForge 的类型以网站链接段落为准
+        // （worlds 之前被误判成 Mod，导致世界存档在收藏夹里归类错误、也无法按「世界」筛选）
         var type = website.Contains("/mc-mods/", StringComparison.OrdinalIgnoreCase) ? CompResourceType.Mod
             : website.Contains("/modpacks/", StringComparison.OrdinalIgnoreCase) ? CompResourceType.ModPack
             : website.Contains("/texture-packs/", StringComparison.OrdinalIgnoreCase) ? CompResourceType.ResourcePack
             : website.Contains("/shaders/", StringComparison.OrdinalIgnoreCase) ? CompResourceType.Shader
-            : website.Contains("/worlds/", StringComparison.OrdinalIgnoreCase) ? CompResourceType.Mod
+            : website.Contains("/worlds/", StringComparison.OrdinalIgnoreCase) ? CompResourceType.World
             : CompResourceType.Mod;
         var loaders = (json.LatestFilesIndexes ?? [])
             .Select(i => i.ModLoaderType)

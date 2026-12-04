@@ -667,6 +667,11 @@
                                                    Foreground="{DynamicResource ErrorBrush}"
                                                    Text="{Binding ActiveCompSection.ErrorText}"
                                                    IsVisible="{Binding ActiveCompSection.ErrorText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                        <TextBlock Classes="sline"
+                                                   TextWrapping="Wrap"
+                                                   Foreground="{DynamicResource PrimaryDeepBrush}"
+                                                   Text="{Binding ActiveCompSection.EmptyResultHint}"
+                                                   IsVisible="{Binding ActiveCompSection.EmptyResultHint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                                         <c:McLoading Width="120"
                                                      Height="70"
                                                      Text="正在搜索"
@@ -1051,6 +1056,12 @@
                                                    HorizontalAlignment="Left"
                                                    Text="{Binding ActiveCompSection.DetailEmptyText}"
                                                    IsVisible="{Binding ActiveCompSection.IsDetailEmpty}" />
+                                        <TextBlock Margin="0,2,0,0"
+                                                   FontSize="11.5"
+                                                   TextWrapping="Wrap"
+                                                   Foreground="{DynamicResource PrimaryDeepBrush}"
+                                                   Text="{Binding ActiveCompSection.DetailScopeHint}"
+                                                   IsVisible="{Binding ActiveCompSection.DetailScopeHint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                                         <TextBlock FontSize="11.5"
                                                    TextWrapping="Wrap"
                                                    Foreground="{DynamicResource ErrorBrush}"

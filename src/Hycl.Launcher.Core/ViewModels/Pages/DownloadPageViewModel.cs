@@ -335,7 +335,14 @@ public partial class DownloadPageViewModel : ObservableObject, IPageLifecycle, I
         _skipAutoSearch = true;
         SelectedSection = nav;
         _skipAutoSearch = false;
-        section.PrepareTarget(gameVersion, MapLoaderLabel(loaderLabel), preferredInstanceId);
+
+        // 世界存档本质与 MC 版本无关（存档能被多个版本读取），带版本筛选会把结果砍到接近空，
+        // 因此世界分区不套用实例版本，只保留实例作为保存位置的优先目标。
+        var effectiveVersion = type == CompResourceType.World ? null : gameVersion;
+        section.PrepareTarget(effectiveVersion, MapLoaderLabel(loaderLabel), preferredInstanceId);
+        // 目标分区可能已经是当前分区（SelectedSection 未变，不会触发 OnSelectedSectionChanged）：
+        // 这里显式通报一次，保证版本管理分区一定跟着切过去。
+        ResourceCategoryChanged?.Invoke(this, section.Type);
         if (!section.IsSearching)
         {
             _ = section.SearchFromStartCommand.ExecuteAsync(null);

@@ -63,9 +63,13 @@ public sealed class CompInstallService
             return null;
         }
 
+        // 世界存档与版本无关；其它资源按版本家族宽松匹配（1.21 / 1.21.1 / 1.21.4 视为互通），
+        // 避免资源只标了 1.21 而本机只有 1.21.4 时被判成「没有可安装的实例」。
         var compatible = instances
-            .Where(instance => file.GameVersions.Count == 0
-                               || file.GameVersions.Any(v => v.Equals(instance.GameVersion, StringComparison.OrdinalIgnoreCase)))
+            .Where(instance => file.Type == CompResourceType.World
+                               || file.GameVersions.Count == 0
+                               || string.IsNullOrWhiteSpace(instance.GameVersion)
+                               || file.GameVersions.Any(v => CompLocalization.IsSameGameVersion(v, instance.GameVersion)))
             .OrderByDescending(instance => instance.LastWriteTime)
             .FirstOrDefault();
         return compatible ?? instances.OrderByDescending(instance => instance.LastWriteTime).First();
@@ -134,14 +138,121 @@ public sealed class CompInstallService
         if (file.Type == CompResourceType.World)
         {
             reporter.Stage("解压世界存档");
-            ExtractWorld(targetPath, directory);
-            TryDeleteFile(targetPath);
-            targetPath = directory;
+            var archivePath = targetPath;
+            targetPath = ExtractWorldAsSave(archivePath, directory, fileName);
+            TryDeleteFile(archivePath);
+            _logger.Info($"世界存档已解压到：{targetPath}");
         }
 
         reporter.Stage("安装完成");
         _logger.Info($"社区资源已保存：{fileName} → {targetPath}");
         return targetPath;
+    }
+
+    /// <summary>
+    /// 解压世界压缩包到 saves 目录，并保证产物是一个「游戏能识别的存档目录」：
+    /// 压缩包里直接放 level.dat（没有顶层文件夹）时，先解到临时目录再整体移进以压缩包名命名的子目录，
+    /// 否则文件会散落在 saves 根下，游戏世界里看不到这个存档。
+    /// 返回最终的存档目录。
+    /// </summary>
+    private static string ExtractWorldAsSave(string archivePath, string savesDirectory, string archiveFileName)
+    {
+        var root = Path.GetFullPath(savesDirectory);
+        Directory.CreateDirectory(root);
+
+        var hadLevelDat = File.Exists(Path.Combine(root, "level.dat"));
+        var probeDirectory = Path.Combine(root, $".hycl-world-{Guid.NewGuid():N}");
+        try
+        {
+            ExtractWorld(archivePath, probeDirectory);
+
+            // 压缩包自带顶层文件夹：整体就是存档目录，直接搬进 saves 下的同名目录
+            var entries = Directory.EnumerateFileSystemEntries(probeDirectory).ToList();
+            string saveName;
+            if (entries.Count == 1 && Directory.Exists(entries[0])
+                                   && File.Exists(Path.Combine(entries[0], "level.dat")))
+            {
+                return MoveWorldPayload(entries[0], root, Path.GetFileName(entries[0]));
+            }
+
+            // 压缩包直接是存档内容（level.dat 在根）：用压缩包名做存档名
+            saveName = SanitizeFileName(Path.GetFileNameWithoutExtension(archiveFileName));
+            if (string.IsNullOrWhiteSpace(saveName))
+            {
+                saveName = "World";
+            }
+
+            if (File.Exists(Path.Combine(probeDirectory, "level.dat")))
+            {
+                return MoveWorldPayload(probeDirectory, root, saveName);
+            }
+
+            // 既没有顶层文件夹也没有 level.dat：仍然整包落进 saves 下的同名目录，至少不散落
+            if (!hadLevelDat || entries.Count > 0)
+            {
+                return MoveWorldPayload(probeDirectory, root, saveName);
+            }
+
+            return root;
+        }
+        finally
+        {
+            TryDeleteDirectory(probeDirectory);
+        }
+    }
+
+    /// <summary>
+    /// 把解压出的存档内容整体搬到 saves/&lt;saveName&gt;；目标已存在时追加序号，绝不覆盖玩家的存档。
+    /// 返回最终落地的存档目录（重名时是带序号的目录，调用方要按返回值展示/校验）。
+    /// </summary>
+    private static string MoveWorldPayload(string payloadDirectory, string savesDirectory, string saveName)
+    {
+        var target = Path.Combine(savesDirectory, saveName);
+        var index = 2;
+        while (Directory.Exists(target) || File.Exists(target))
+        {
+            target = Path.Combine(savesDirectory, $"{saveName} ({index})");
+            index++;
+        }
+
+        if (Path.GetFileName(payloadDirectory).Equals(saveName, StringComparison.OrdinalIgnoreCase)
+            && Path.GetDirectoryName(payloadDirectory) is { } parent
+            && Path.GetFullPath(parent).Equals(Path.GetFullPath(savesDirectory), StringComparison.OrdinalIgnoreCase))
+        {
+            // 已经在目标位置（同名目录直接解压在 saves 下）：什么都不用挪
+            return target;
+        }
+
+        Directory.CreateDirectory(target);
+        foreach (var entry in Directory.EnumerateFileSystemEntries(payloadDirectory))
+        {
+            var destination = Path.Combine(target, Path.GetFileName(entry));
+            if (Directory.Exists(entry))
+            {
+                Directory.Move(entry, destination);
+            }
+            else
+            {
+                File.Move(entry, destination, true);
+            }
+        }
+
+        return target;
+    }
+
+    private static void TryDeleteDirectory(string directory)
+    {
+        try
+        {
+            if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory, true);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // 临时目录清理失败不致命（后续由过期清理兜底）
+        }
     }
 
     /// <summary>解压世界压缩包；失败时回滚本次新建的文件/目录，避免留下半截存档。</summary>

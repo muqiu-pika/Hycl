@@ -717,25 +717,43 @@
                                         <Button Classes="mc-btn" Margin="0,2,6,2" Content="模组" Command="{Binding OpenModsFolderCommand}" />
                                         <Button Classes="mc-btn" Margin="0,2,6,2" Content="资源包" Command="{Binding OpenResourcePacksFolderCommand}" />
                                         <Button Classes="mc-btn" Margin="0,2,6,2" Content="光影" Command="{Binding OpenShaderPacksFolderCommand}" />
+                                        <Button Classes="mc-btn" Margin="0,2,6,2" Content="数据包" Command="{Binding OpenDataPacksFolderCommand}" />
+                                        <Button Classes="mc-btn" Margin="0,2,6,2" Content="投影" Command="{Binding OpenSchematicsFolderCommand}" />
+                                        <Button Classes="mc-btn" Margin="0,2,6,2" Content="截图" Command="{Binding OpenScreenshotsFolderCommand}" />
                                         <Button Classes="mc-btn" Margin="0,2,0,2" Content="存档" Command="{Binding OpenSavesFolderCommand}" />
                                     </WrapPanel>
                                 </Grid>
                             </StackPanel>
                         </Border>
 
-                        <!-- 3.5 本地存档：列表 / 复制 / 删除 / 打开目录（落点随隔离与独立存档目录变化） -->
+                        <!-- 3.5 本地存档：列表 / 复制 / 删除 / 打开目录 + 下载地图存档 -->
                         <Border Classes="setting-card" Margin="0,0,0,14"
                                 IsVisible="{Binding IsSavesSection}">
                             <StackPanel>
                                 <Grid ColumnDefinitions="*,Auto">
                                     <TextBlock Classes="setting-card-title" Text="{Binding SavesTitleText}" />
-                                    <Button Grid.Column="1"
-                                            Classes="mc-btn"
-                                            MinHeight="0"
-                                            Padding="8,3"
-                                            FontSize="11.5"
-                                            Content="刷新"
-                                            Command="{Binding RefreshSavesCommand}" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <Button Classes="mc-btn primary"
+                                                MinHeight="0"
+                                                Padding="10,3"
+                                                FontSize="11.5"
+                                                ToolTip.Tip="搜索社区世界存档，下载后自动解压到本实例的 saves 目录"
+                                                Content="下载地图存档"
+                                                Command="{Binding DownloadWorldsCommand}" />
+                                        <Button Classes="mc-btn"
+                                                MinHeight="0"
+                                                Padding="8,3"
+                                                FontSize="11.5"
+                                                ToolTip.Tip="在资源管理器中打开本实例的存档目录（不存在时自动创建）"
+                                                Content="打开文件夹"
+                                                Command="{Binding OpenSavesFolderCommand}" />
+                                        <Button Classes="mc-btn"
+                                                MinHeight="0"
+                                                Padding="8,3"
+                                                FontSize="11.5"
+                                                Content="刷新"
+                                                Command="{Binding RefreshSavesCommand}" />
+                                    </StackPanel>
                                 </Grid>
                                 <Border Classes="setting-card-rule" />
                                 <Grid Classes="setting-row" ColumnDefinitions="170,*">
@@ -1132,6 +1150,12 @@
                                             Content="下载新资源"
                                             IsVisible="{Binding Files.ShowDownloadEntry}"
                                             Command="{Binding Files.DownloadNewCommand}" />
+                                    <!-- 投影原理图没有社区下载源：按钮仍保留，点击后提示可用的获取渠道并打开目录 -->
+                                    <Button Classes="mc-btn primary" MinHeight="0" Padding="9,4" FontSize="11.5" Margin="0,0,6,6"
+                                            ToolTip.Tip="投影文件没有公共下载源，点击查看可用的获取方式"
+                                            Content="获取投影文件"
+                                            IsVisible="{Binding IsSchematicsSection}"
+                                            Command="{Binding DownloadSchematicsCommand}" />
                                     <Button Classes="mc-btn" MinHeight="0" Padding="9,4" FontSize="11.5" Margin="0,0,6,6"
                                             Content="{Binding Files.AllSelectText}"
                                             Command="{Binding Files.SelectAllCommand}" />
@@ -1224,6 +1248,21 @@
                                             Content="下载新资源"
                                             IsVisible="{Binding Files.ShowDownloadEntry}"
                                             Command="{Binding Files.DownloadNewCommand}" />
+                                    <Button Classes="mc-btn primary"
+                                            MinHeight="0"
+                                            Padding="12,5"
+                                            HorizontalAlignment="Center"
+                                            ToolTip.Tip="投影文件没有公共下载源，点击查看可用的获取方式"
+                                            Content="获取投影文件"
+                                            IsVisible="{Binding IsSchematicsSection}"
+                                            Command="{Binding DownloadSchematicsCommand}" />
+                                    <Button Classes="mc-btn"
+                                            MinHeight="0"
+                                            Padding="12,5"
+                                            HorizontalAlignment="Center"
+                                            ToolTip.Tip="在资源管理器中打开本分区目录，可手动放入文件"
+                                            Content="打开文件夹"
+                                            Command="{Binding Files.OpenFolderCommand}" />
                                 </StackPanel>
 
                                 <TextBlock IsVisible="{Binding Files.IsCheckingUpdates}"

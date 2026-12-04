@@ -519,6 +519,10 @@ public partial class CompSectionViewModel : ObservableObject
     [ObservableProperty]
     private string _detailEmptyText = "";
 
+    /// <summary>详情页筛选被自动放宽时的提示（例如「已自动切换为全部版本」）。</summary>
+    [ObservableProperty]
+    private string _detailScopeHint = "";
+
     /// <summary>版本胶囊仅在至少两个版本时展示（PCL-CE 同）。</summary>
     public bool HasDetailVersionFilter => DetailVersionChips.Count >= 2;
 
@@ -724,6 +728,8 @@ public partial class CompSectionViewModel : ObservableObject
     private void ApplyDetailGroups(IReadOnlyList<DetailGroupData> grouped)
     {
         DetailGroups.Clear();
+        // 每次重建先清掉「已放宽筛选」提示：调用方（自动放宽分支）若仍需要会在之后重新写入
+        DetailScopeHint = "";
         foreach (var group in grouped)
         {
             var header = group.Loader.Length > 0 ? $"{group.Loader} {group.Version}" : group.Version;
@@ -758,6 +764,51 @@ public partial class CompSectionViewModel : ObservableObject
         var grouped = await Task.Run(() => ComputeDetailGroups(files)).ConfigureAwait(true);
         if (generation != _detailGeneration || !ReferenceEquals(_detailFiles, files))
         {
+            return;
+        }
+
+        await ApplyDetailGroupsWithFallbackAsync(files, grouped, generation).ConfigureAwait(true);
+    }
+
+    /// <summary>
+    /// 分组为空且当前有筛选时自动退回「全部版本 / 全部加载器」再算一次，并说明已放宽筛选。
+    /// 实例版本与本资源声明的版本对不上时，用户原本只能看到空列表——
+    /// 即「找不到资源可下载到的对应版本」。
+    /// </summary>
+    private async Task ApplyDetailGroupsWithFallbackAsync(
+        IReadOnlyList<CompFile> files,
+        List<DetailGroupData> grouped,
+        int generation)
+    {
+        if (grouped.Count == 0
+            && files.Count > 0
+            && (_detailVersionScope != AllDetailVersions || _detailLoaderScope != AllDetailLoaders))
+        {
+            var hadVersionScope = _detailVersionScope != AllDetailVersions;
+            _detailVersionScope = AllDetailVersions;
+            _detailLoaderScope = AllDetailLoaders;
+            foreach (var chip in DetailVersionChips)
+            {
+                chip.IsSelected = chip.Value == AllDetailVersions;
+            }
+
+            foreach (var chip in DetailLoaderChips)
+            {
+                chip.IsSelected = chip.Value == AllDetailLoaders;
+            }
+
+            grouped = await Task.Run(() => ComputeDetailGroups(files)).ConfigureAwait(true);
+            if (generation != _detailGeneration || !ReferenceEquals(_detailFiles, files))
+            {
+                return;
+            }
+
+            ApplyDetailGroups(grouped);
+            DetailScopeHint = DetailGroups.Count > 0
+                ? (hadVersionScope
+                    ? "所选版本下没有可安装文件，已自动切换为「全部版本」。"
+                    : "所选加载器下没有可安装文件，已自动切换为「全部加载器」。")
+                : "";
             return;
         }
 
@@ -953,6 +1004,7 @@ public partial class CompSectionViewModel : ObservableObject
         _detailLoaderScope = AllDetailLoaders;
         _detailFileCount = 0;
         DetailEmptyText = "";
+        DetailScopeHint = "";
 
         OnPropertyChanged(nameof(HasDetailVersionFilter));
         OnPropertyChanged(nameof(HasDetailLoaderFilter));
@@ -997,6 +1049,10 @@ public partial class CompSectionViewModel : ObservableObject
 
     [ObservableProperty]
     private string _resultSummary = "";
+
+    /// <summary>空结果时的可操作提示（区分「确实没有」与「筛选筛空了」）。</summary>
+    [ObservableProperty]
+    private string _emptyResultHint = "";
 
     [ObservableProperty]
     private bool _canGoPrevious;
@@ -1255,11 +1311,41 @@ public partial class CompSectionViewModel : ObservableObject
                 tasks.Add(Modrinth.SearchAsync(request, token));
             }
 
-            var results = await Task.WhenAll(tasks).ConfigureAwait(true);
+            // 逐源容错：单个源失败（限流/镜像抖动/某源本来就没有该类型资源）不该让整页变成
+            // 「搜索失败 / 找不到资源」。全部源都失败时才报错，并列出每个源的原因。
+            var sourceErrors = new List<string>();
+            var results = new CompSearchResult[tasks.Count];
+            for (var index = 0; index < tasks.Count; index++)
+            {
+                try
+                {
+                    results[index] = await tasks[index].ConfigureAwait(true);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    sourceErrors.Add(ex.Message);
+                    results[index] = new CompSearchResult();
+                }
+            }
+
             token.ThrowIfCancellationRequested();
             if (generation != _searchGeneration)
             {
                 return;
+            }
+
+            if (sourceErrors.Count == tasks.Count && tasks.Count > 0)
+            {
+                throw new CompException($"所有资源源都请求失败（{string.Join("；", sourceErrors)}）");
+            }
+
+            if (sourceErrors.Count > 0)
+            {
+                _services.Logger.Warn($"{Title} 搜索部分源失败（已用可用源的结果）：{string.Join("；", sourceErrors)}");
             }
 
             foreach (var result in results)
@@ -1327,6 +1413,25 @@ public partial class CompSectionViewModel : ObservableObject
         if (SelectedProject is not null && !projects.Any(p => p.Id == SelectedProject.Project.Id))
         {
             SelectedProject = null;
+        }
+
+        // 空结果时给出比「共 0 条结果」更可操作的说明：区分「本分区/本类型确实没有」
+        // 与「当前筛选组合把结果筛空了」，避免用户误以为启动器没有资源可下载。
+        if (projects.Count == 0)
+        {
+            var hasFilter = SelectedGameVersion != "全部版本"
+                            || SelectedCategory != "全部分类"
+                            || SelectedLoader != "全部加载器"
+                            || SearchText.Trim().Length > 0;
+            EmptyResultHint = hasFilter
+                ? "当前筛选条件下没有结果：可试试切回「全部版本 / 全部分类 / 全部加载器」或清空搜索词。"
+                : Type == CompResourceType.World
+                    ? "该资源源没有返回世界存档，可直接在「世界」分区换关键词搜索，或用「从文件安装」导入本地存档压缩包。"
+                    : "该资源源没有返回内容，可换关键词或稍后点「刷新」重试。";
+        }
+        else
+        {
+            EmptyResultHint = "";
         }
 
         // 搜索结果卡片与图标大缓冲都落 LOH：渲染完成后延迟全收集
@@ -1412,7 +1517,8 @@ public partial class CompSectionViewModel : ObservableObject
                 return;
             }
 
-            ApplyDetailGroups(grouped);
+            // 与胶囊点选同一条收口：筛选为空时自动放宽，避免停在「没有可安装的文件」
+            await ApplyDetailGroupsWithFallbackAsync(files, grouped, generation).ConfigureAwait(true);
 
             var translated = await translation.ConfigureAwait(true);
             if (generation == _detailGeneration && ReferenceEquals(SelectedProject, item))
@@ -1734,13 +1840,23 @@ public partial class CompSectionViewModel : ObservableObject
     };
 
     /// <summary>
-    /// 保存位置对话框的实例兼容判定：游戏版本必须匹配，mod 类资源还要求加载器一致
-    /// （Forge 资源只给 Forge 实例、Fabric 只给 Fabric/Quilt，原版与其它加载器实例被过滤掉）。
+    /// 保存位置对话框的实例兼容判定：游戏版本必须匹配（同一版本家族即视为匹配），
+    /// 只有模组类资源还要求加载器一致（Forge 资源只给 Forge 实例、Fabric 只给 Fabric/Quilt，
+    /// 原版与其它加载器实例被过滤掉）。资源包 / 光影 / 数据包 / 世界与加载器无关，不做加载器过滤。
     /// </summary>
     private static bool IsInstanceCompatible(MinecraftInstance instance, CompFile file, HashSet<string> requiredLoaders)
     {
+        // 世界存档与版本/加载器都无关（存档可被任意版本读取），不做任何过滤：
+        // 之前拿 world 文件声明的版本去筛实例，常常一个都匹配不上，只能落到系统「下载」文件夹。
+        if (file.Type == CompResourceType.World)
+        {
+            return true;
+        }
+
+        // 实例版本解析失败（空）时不拿版本把实例筛掉：宁可让用户自己选，也不要「找不到可安装的实例」
         if (file.GameVersions.Count > 0
-            && !file.GameVersions.Any(v => v.Equals(instance.GameVersion, StringComparison.OrdinalIgnoreCase)))
+            && !string.IsNullOrWhiteSpace(instance.GameVersion)
+            && !file.GameVersions.Any(v => CompLocalization.IsSameGameVersion(v, instance.GameVersion)))
         {
             return false;
         }
@@ -1789,16 +1905,30 @@ public partial class CompSectionViewModel : ObservableObject
             .OrderByDescending(instance => instance.LastWriteTime)
             .ToList();
 
+        // 严格匹配为空时不再直接放弃：按「版本对得上 → 加载器对得上 → 最近改动」逐级放宽，
+        // 让用户仍能把文件装进最接近的实例（之前一律回退系统「下载」文件夹，
+        // 用户看到的就是「找不到资源可下载到的对应版本」）。
+        var relaxedHint = "";
+        if (compatible.Count == 0 && instances.Count > 0)
+        {
+            compatible = instances
+                .OrderByDescending(instance => VersionMatches(file, instance))
+                .ThenByDescending(instance => LoaderMatches(instance, requiredLoaders))
+                .ThenByDescending(instance => instance.LastWriteTime)
+                .ToList();
+            relaxedHint = BuildRelaxedSaveHint(file, requiredLoaders);
+        }
+
         // 只列出「能装下这个资源」的实例：版本要匹配，模组类还要加载器匹配。
-        // 一个都没有时不展示实例下拉，直接回退到系统下载文件夹（用户仍可手动指定目录）。
+        // 一个都没有（本机根本没实例）时不展示实例下拉，回退到系统下载文件夹（用户仍可手动指定目录）。
         HasCompatibleInstances = compatible.Count > 0;
         if (!HasCompatibleInstances)
         {
             SelectedTargetInstance = "";
             SaveDirectory = PlatformInfo.GetDownloadsDirectory();
             NoCompatibleInstanceDetail = requiredLoaders.Count > 0
-                ? $"该资源仅支持 {string.Join(" / ", requiredLoaders.Select(LoaderDisplayName))} 实例。"
-                : "没有实例的游戏版本与该资源匹配。";
+                ? $"该资源仅支持 {string.Join(" / ", requiredLoaders.Select(LoaderDisplayName))} 实例，而当前游戏目录下还没有安装任何实例。"
+                : "当前游戏目录下还没有安装任何实例，已默认保存到系统「下载」文件夹。";
             return;
         }
 
@@ -1824,6 +1954,42 @@ public partial class CompSectionViewModel : ObservableObject
         SaveDirectory = string.IsNullOrEmpty(subFolder)
             ? contentRoot
             : Path.Combine(contentRoot, subFolder);
+        SaveHint = relaxedHint;
+    }
+
+    /// <summary>该资源是否声明支持实例的游戏版本（同一版本家族即算命中）。</summary>
+    private static bool VersionMatches(CompFile file, MinecraftInstance instance)
+        => file.GameVersions.Count == 0
+           || file.GameVersions.Any(version => CompLocalization.IsSameGameVersion(version, instance.GameVersion));
+
+    /// <summary>实例的加载器是否在资源声明的加载器集合内（无声明视为不做限制）。</summary>
+    private static bool LoaderMatches(MinecraftInstance instance, HashSet<string> requiredLoaders)
+    {
+        if (requiredLoaders.Count == 0)
+        {
+            return true;
+        }
+
+        var instanceLoader = NormalizeInstanceLoader(instance);
+        return requiredLoaders.Contains(instanceLoader)
+               || (requiredLoaders.Contains("fabric") && instanceLoader == "quilt");
+    }
+
+    /// <summary>放宽匹配后向用户说明为什么列出的实例「看起来不完全匹配」，避免静默降级。</summary>
+    private static string BuildRelaxedSaveHint(CompFile file, HashSet<string> requiredLoaders)
+    {
+        var versions = file.GameVersions
+            .Select(CompLocalization.GameVersionName)
+            .Where(name => name.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(name => name, CompLocalization.VersionComparer)
+            .Take(4)
+            .ToList();
+        var versionText = versions.Count > 0 ? string.Join(" / ", versions) : "未声明";
+        var loaderText = requiredLoaders.Count > 0
+            ? string.Join(" / ", requiredLoaders.Select(LoaderDisplayName))
+            : "不限";
+        return $"没有完全匹配的实例，已按最接近的实例预选（资源要求 {versionText} · {loaderText}），可自行改选其它实例或目录。";
     }
 
     /// <summary>实例选择变化时同步默认保存目录（用户仍可再手动修改）。</summary>

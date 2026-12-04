@@ -492,6 +492,82 @@ public static partial class CompLocalization
     public static readonly IComparer<string> VersionComparer =
         Comparer<string>.Create(CompareGameVersion);
 
+    /// <summary>
+    /// 版本家族（大版本号）：<c>1.21.1 / 1.21.4 / 1.21 → 1.21</c>；
+    /// 带加载器后缀的实例版本（<c>1.21.1-fabric</c>、<c>fabric-loader-0.15.11-1.21.1</c>）先规整成纯 MC 版本；
+    /// 快照（23w31a）、预发布（1.21-pre1）等非常规版本返回自身（不做家族归并）。
+    /// </summary>
+    public static string GameVersionFamily(string? version)
+    {
+        var value = Normalize(version);
+        if (value.Length == 0)
+        {
+            return value;
+        }
+
+        if (!IsReleaseGameVersion(value))
+        {
+            // 实例版本可能带加载器名（Hycl 命名 1.21.1-fabric / 官方安装器 fabric-loader-…）：
+            // 只有确实带加载器后缀时才规整成纯版本继续判断家族。
+            // 预发布/快照（1.21-pre1、23w31a）不规整——否则 1.21-pre1 会被误当成 1.21 正式版。
+            if (!LooksLikeLoaderSuffixedVersion(value))
+            {
+                return value;
+            }
+
+            var normalized = Game.MinecraftVersionGuesser.Normalize(value);
+            if (string.IsNullOrEmpty(normalized) || !IsReleaseGameVersion(normalized))
+            {
+                return value;
+            }
+
+            value = normalized;
+        }
+
+        var parts = value.Split('.');
+        return parts.Length >= 2 ? $"{parts[0]}.{parts[1]}" : value;
+    }
+
+    /// <summary>版本串里是否含加载器名（用于决定要不要把 <c>1.21.1-fabric</c> 规整成纯 MC 版本）。</summary>
+    private static bool LooksLikeLoaderSuffixedVersion(string value)
+        => value.Contains("forge", StringComparison.OrdinalIgnoreCase)
+           || value.Contains("fabric", StringComparison.OrdinalIgnoreCase)
+           || value.Contains("quilt", StringComparison.OrdinalIgnoreCase)
+           || value.Contains("liteloader", StringComparison.OrdinalIgnoreCase)
+           || value.Contains("optifine", StringComparison.OrdinalIgnoreCase)
+           || value.Contains("labymod", StringComparison.OrdinalIgnoreCase)
+           || value.Contains("cleanroom", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 资源声明的游戏版本与实例的版本是否可视为同一个版本：
+    /// 完全一致（忽略大小写）或属于同一版本家族（1.21 / 1.21.1 / 1.21.4 互通）。
+    ///
+    /// 之前保存位置弹窗用字符串精确相等判定，实例版本带加载器后缀、
+    /// 或资源只标了 1.21 而实例是 1.21.1 时会被判成「没有匹配实例」，
+    /// 于是资源被强制落到系统「下载」文件夹——表现就是「找不到可下载到的对应版本」。
+    /// </summary>
+    public static bool IsSameGameVersion(string? left, string? right)
+    {
+        var a = Normalize(left);
+        var b = Normalize(right);
+        if (a.Length == 0 || b.Length == 0)
+        {
+            return false;
+        }
+
+        if (a.Equals(b, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var familyA = GameVersionFamily(a);
+        var familyB = GameVersionFamily(b);
+        return familyA.Length > 0
+               && familyB.Length > 0
+               && familyA.Contains('.')
+               && familyA.Equals(familyB, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static List<string> VersionTokens(string? version)
     {
         var text = Normalize(version)
