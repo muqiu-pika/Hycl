@@ -593,6 +593,16 @@ public static class LaunchFailureAnalyzer
             "当前显卡驱动不支持 OpenGL（常见于远程桌面、虚拟机或仅装了基本显示驱动）。",
             "安装显卡官方驱动并在本地显示器环境启动；远程/虚拟机场景请改用支持 OpenGL 的方案。",
             ["the driver does not appear to support opengl"]),
+        // 43b. GLFW 窗口尺寸非法（GLFW error 65540: Invalid window size）
+        //      --width/--height 被传成 0 或负数时 GLFW 直接拒绝建窗；
+        //      Hycl 已在启动参数层兜底修正，出现该错误说明仍存在绕过路径，
+        //      需要用户检查实例窗口设置与额外游戏参数。
+        R("游戏窗口尺寸非法",
+            "游戏以 0×0（或负数）的窗口尺寸启动，GLFW 拒绝创建窗口（GLFW error 65540）。",
+            "检查实例设置「窗口大小」与启动设置里的宽高是否被填成 0；"
+            + "再检查「额外游戏参数」里是否手写了 --width 0 / --height 0；"
+            + "改为「默认」或填入 854×480 后重试。若问题仍存在请更新启动器。",
+            ["glfw error 65540", "invalid window size", "window size 0x0"]),
         // 44. OpenGL 1282 操作错误（资源包/光影/模组做了非法 GL 调用）
         R("OpenGL 操作错误",
             "游戏中出现非法 OpenGL 调用（1282 Invalid Operation）：常见于资源包、光影或渲染类模组操作不当。",

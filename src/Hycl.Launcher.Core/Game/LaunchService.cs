@@ -632,12 +632,14 @@ public sealed class LaunchService
             : options.PlayerUuid;
         var assetIndex = info.AssetIndex?.Id ?? info.Assets ?? "legacy";
         var virtualAssets = Path.Combine(assetsDirectory, "virtual", assetIndex);
-        var width = options.WindowType == 3
-            ? options.WindowWidth
-            : options.WindowType == 2 ? options.LauncherWindowWidth : 854;
-        var height = options.WindowType == 3
-            ? options.WindowHeight
-            : options.WindowType == 2 ? options.LauncherWindowHeight : 480;
+        // 窗口尺寸统一走 GameWindowResolution：任何一档拿到非正数都继续回退，
+        // 不会把 0 写进 --width/--height（GLFW 65540 = Invalid window size 0x0 的直接成因）
+        var (width, height) = GameWindowResolution.Resolve(
+            options.WindowType,
+            options.WindowWidth,
+            options.WindowHeight,
+            options.LauncherWindowWidth,
+            options.LauncherWindowHeight);
         // 自定义信息覆盖 version_type（显示在游戏主界面左下角与 F3，对应 PCL-CE LaunchArgumentInfo）
         var versionType = string.IsNullOrWhiteSpace(options.TypeInfo) ? info.Type ?? "release" : options.TypeInfo;
         // 版本隔离：game_directory 指向实例目录，让 saves/mods 等落在实例内
@@ -1053,7 +1055,7 @@ public sealed class LaunchService
         }
     }
 
-    private static List<string> BuildGameArguments(
+    private List<string> BuildGameArguments(
         LaunchOptions options,
         VersionInfo info,
         RuleEnvironment environment,
@@ -1083,13 +1085,18 @@ public sealed class LaunchService
             }
         }
 
-        if (options.WindowType is 2 or 3 &&
-            !arguments.Contains("--width", StringComparer.Ordinal))
+        // 窗口尺寸注入：用终局校验后的合法值，而不是「参数里没有 --width 就补」——
+        // 原逻辑只要发现已有 --width 就整段跳过，值是多少（哪怕是 0）完全不看，
+        // 于是版本 JSON 里的 --width 0 会被原样传给 GLFW。
+        var safeWidth = placeholders["resolution_width"];
+        var safeHeight = placeholders["resolution_height"];
+        if (options.WindowType is 2 or 3
+            && !GameWindowResolution.HasExplicitResolution(arguments))
         {
             arguments.Add("--width");
-            arguments.Add(placeholders["resolution_width"]);
+            arguments.Add(safeWidth);
             arguments.Add("--height");
-            arguments.Add(placeholders["resolution_height"]);
+            arguments.Add(safeHeight);
         }
 
         arguments.AddRange(ArgumentTokenizer.Split(options.ExtraGameArguments));
@@ -1120,8 +1127,25 @@ public sealed class LaunchService
             }
         }
 
+        // 终局校验放在最后：此时版本 JSON、启动器注入、用户额外参数已全部合并，
+        // 任何来源的 --width/--height 非法值（0、负数、非数字）都会在这里被修正为正数。
+        // 这是 GLFW 65540（Invalid window size 0x0）的最后一道防线。
+        if (GameWindowResolution.SanitizeArguments(
+                arguments,
+                (int)PlaceholderNumber(safeWidth),
+                (int)PlaceholderNumber(safeHeight)))
+        {
+            _logger.Warn("[窗口] 启动参数里的 --width/--height 非法（0 或非数字），已修正；"
+                         + "请检查实例的窗口设置与额外游戏参数");
+        }
+
         return arguments;
     }
+
+    private static double PlaceholderNumber(string value)
+        => double.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+            ? parsed
+            : 0;
 
     /// <summary>
     /// 按实际使用的 Java 大版本注入调优参数（对应 PCL2/PCL-CE 的 ModLaunch 调优表）：
