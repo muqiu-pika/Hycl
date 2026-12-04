@@ -85,7 +85,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         PerfTrace.Mark("xaml_loaded");
 
-        // 恢复上次关闭时的窗口尺寸/最大化状态（文件读取失败则沿用 XAML 默认值）
+        // 恢复上次关闭时的窗口尺寸/最大化状态（文件读取失败则按屏幕自适应尺寸）
         if (LauncherWindowState.Load() is { } savedState)
         {
             Width = Math.Max(MinWidth, savedState.Width);
@@ -93,6 +93,17 @@ public partial class MainWindow : Window
             _lastNormalWidth = Width;
             _lastNormalHeight = Height;
             _restoreMaximized = savedState.Maximized;
+        }
+        else
+        {
+            // 首次启动（或状态文件缺失）：按当前屏幕给出合适的初始尺寸。
+            // 高分辨率屏幕上固定 900×570 只占屏幕一小块，看起来空旷；
+            // 这里只放大窗口、不动界面排版，字号与间距仍是设计稿数值。
+            var (width, height) = ResolveInitialSize();
+            Width = width;
+            Height = height;
+            _lastNormalWidth = width;
+            _lastNormalHeight = height;
         }
 
         // 启动层需要铺满整窗（含标题栏），而标题栏与内容分属 Grid 的不同行；
@@ -180,6 +191,25 @@ public partial class MainWindow : Window
                 UpdateFrameForState();
             }
         };
+    }
+
+    /// <summary>
+    /// 首次启动时按当前显示器的工作区（排除任务栏）算出合适的窗口尺寸。
+    /// 构造阶段窗口还没挂到屏幕上，Screens 可能为空：此时退回 XAML 里的默认尺寸，
+    /// 不在这里阻塞或抛异常。多显示器情况下取主屏，与 WindowStartupLocation=CenterScreen 一致。
+    /// </summary>
+    private (double Width, double Height) ResolveInitialSize()
+    {
+        var screen = Screens.Primary ?? Screens.All.FirstOrDefault();
+        if (screen is null)
+        {
+            return (Width, Height);
+        }
+
+        // 用 WorkingArea 而不是 Bounds：要排除任务栏，否则窗口底部会被挡住。
+        // Scaling 已是系统 DPI 缩放，WorkingArea 给出的是逻辑像素，可直接当作窗口尺寸。
+        var workArea = screen.WorkingArea;
+        return LauncherWindowSizing.Resolve(workArea.Width, workArea.Height);
     }
 
     /// <summary>用户是否关闭了启动动画（首帧前已读取，供 App 决定是否先备好服务再 Show）。</summary>
