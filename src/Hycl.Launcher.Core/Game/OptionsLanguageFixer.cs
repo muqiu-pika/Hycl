@@ -37,11 +37,17 @@ public static class OptionsLanguageFixer
     {
         try
         {
-            if (!File.Exists(optionsFilePath))
+            // options.txt 不存在时不直接放弃：Fabric 系（多模组加载器 / 现代整合包）会把
+            // 真正生效的 options.txt 放在 config/yosbr/ 下（YOSBR 首次运行时才复制到根目录）。
+            // 启动前只有这份副本可改——改根目录那份游戏根本读不到（对齐 PCL-CE _ResolveOptionsFile）。
+            var effectivePath = ResolveEffectiveOptionsFile(optionsFilePath, logger);
+            if (effectivePath is null)
             {
                 logger?.Info("未找到 options.txt，跳过语言修正");
                 return false;
             }
+
+            optionsFilePath = effectivePath;
 
             // 只读出需要的两个键，其余行不动
             var lines = File.ReadAllLines(optionsFilePath).ToList();
@@ -104,6 +110,28 @@ public static class OptionsLanguageFixer
             logger?.Warn($"修正 options.txt 语言失败（不阻断启动）：{ex.Message}");
             return false;
         }
+    }
+
+    /// <summary>
+    /// 解析真正生效的 options.txt：根目录存在时用它；否则回退 config/yosbr/options.txt
+    /// （YOSBR 模组的模板文件，Fabric 整合包常见）。两处都没有时返回 null。
+    /// </summary>
+    private static string? ResolveEffectiveOptionsFile(string optionsFilePath, LauncherLogger? logger)
+    {
+        if (File.Exists(optionsFilePath))
+        {
+            return optionsFilePath;
+        }
+
+        var optionsDirectory = Path.GetDirectoryName(Path.GetFullPath(optionsFilePath))!;
+        var yosbrPath = Path.Combine(optionsDirectory, "config", "yosbr", "options.txt");
+        if (!File.Exists(yosbrPath))
+        {
+            return null;
+        }
+
+        logger?.Info("根目录无 options.txt，改用 YOSBR 模板（config/yosbr/options.txt）");
+        return yosbrPath;
     }
 
     /// <summary>解析 version.json 的 releaseTime（如 2016-06-08T09:06:42+00:00）；无法解析时返回 null。</summary>
