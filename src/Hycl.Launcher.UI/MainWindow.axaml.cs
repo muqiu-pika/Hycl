@@ -14,6 +14,7 @@ using Avalonia.Threading;
 using Hycl.Launcher.Core.Services;
 using Hycl.Launcher.Core.ViewModels;
 using Hycl.Launcher.Core.ViewModels.Pages;
+using Hycl.Launcher.UI.Controls;
 using Hycl.Launcher.UI.Views;
 
 namespace Hycl.Launcher.UI;
@@ -26,6 +27,12 @@ public partial class MainWindow : Window
     private MainViewModel? _viewModel;
 
     private readonly Panel _pageHost;
+
+    /// <summary>标题栏的缩放层：与页面区共用同一倍率，顶栏跟随内容一起放大。</summary>
+    private PageScaleHost? _titleBarScale;
+
+    /// <summary>最外层 Grid：第一行是标题栏，行高需随缩放倍率同步调整。</summary>
+    private Grid? _rootGrid;
 
     private Control? _activeView;
 
@@ -109,6 +116,8 @@ public partial class MainWindow : Window
         // 避免配置读取/VM 构造挡在首帧前。
         _pageHost = this.FindControl<Panel>("PageHost")
             ?? throw new InvalidOperationException("缺少 PageHost 容器");
+        _titleBarScale = this.FindControl<PageScaleHost>("TitleBarScale");
+        _rootGrid = this.FindControl<Grid>("RootGrid");
 
         // 首帧前只读一个开关：关闭启动动画的用户不会看到静态启动层（与优化前一致）。
         // 正式配置加载仍在首帧之后，这里只流式解析 config.json 的 enableAnimations。
@@ -173,6 +182,9 @@ public partial class MainWindow : Window
 
         SetupResizeHandles();
         UpdateFrameForState();
+        // 首帧就按当前窗口尺寸定一次顶栏倍率：SizeChanged 在首次布局后才触发，
+        // 不先算一次的话启动瞬间顶栏仍是设计稿尺寸，闪一下才变大。
+        UpdateTitleBarScale();
         PropertyChanged += (_, e) =>
         {
             if (e.Property == WindowStateProperty)
@@ -213,6 +225,11 @@ public partial class MainWindow : Window
             if (e.PropertyName == nameof(MainViewModel.CurrentPage))
             {
                 ShowPage(vm.CurrentPage);
+            }
+            else if (e.PropertyName == nameof(MainViewModel.PageScalingEnabled))
+            {
+                // 设置里切换「页面随窗口放大」：顶栏倍率立刻跟上（页面区由绑定自行更新）
+                UpdateTitleBarScale();
             }
         };
         vm.CloseRequested += (_, _) => Close();
@@ -847,7 +864,42 @@ public partial class MainWindow : Window
         ClearWindowRegion();
         ScheduleWindowRegionUpdate();
         ScheduleRegionSettleCheck();
+        UpdateTitleBarScale();
     }
+
+    /// <summary>
+    /// 让标题栏跟随页面区一起缩放。
+    /// 标题栏在固定高度 48 的 Grid 行里，自身量不到「整窗」尺寸——按自己的可用高度算
+    /// 永远得到下限 1，于是窗口放大后顶栏还是原尺寸、跟内容脱节。
+    /// 这里按整窗客户区尺寸统一算一次，喂给标题栏的 ExplicitScale，
+    /// 并把该行行高同步改为 48×倍率，否则放大后的顶栏会被行高裁掉。
+    /// </summary>
+    private void UpdateTitleBarScale()
+    {
+        if (_titleBarScale is null)
+        {
+            return;
+        }
+
+        var scale = PageScaleHost.ResolveScale(
+            ClientSize.Width,
+            ClientSize.Height,
+            _viewModel?.PageScalingEnabled ?? true);
+        _titleBarScale.ExplicitScale = scale;
+
+        if (_rootGrid is { RowDefinitions.Count: > 0 })
+        {
+            var expected = TitleBarDesignHeight * scale;
+            var row = _rootGrid.RowDefinitions[0];
+            if (Math.Abs(row.Height.Value - expected) > 0.5)
+            {
+                row.Height = new GridLength(expected, GridUnitType.Pixel);
+            }
+        }
+    }
+
+    /// <summary>标题栏设计稿高度（未放大时）。</summary>
+    private const double TitleBarDesignHeight = 48;
 
     /// <summary>撤掉当前圆角窗形区域（恢复为完整矩形，不做任何裁切）。</summary>
     private void ClearWindowRegion()
