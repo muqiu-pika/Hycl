@@ -2,11 +2,21 @@ namespace Hycl.Launcher.Core.Download;
 
 /// <summary>
 /// 下载源与镜像地址映射：逐条对应 PCL-CE GameDownload 的 DlSource* 重写表。
-/// 镜像站为 BMCLAPI；Mod 社区镜像为 mcimirror。
+/// 镜像站为 BMCLAPI；Mod 社区镜像为 mcimirror；Maven 公共库另有腾讯云 / 阿里云镜像。
+/// 只保留**实测可用**的镜像（MCLot、MCBBS 下载站等已停止解析的域名不在此列）。
 /// </summary>
 public static class DownloadSources
 {
     public const string BmclapiBase = "https://bmclapi2.bangbang93.com";
+
+    /// <summary>Mod 社区镜像（Modrinth / CurseForge API 与文件 CDN）。</summary>
+    public const string McimirrorBase = "https://mod.mcimirror.top";
+
+    /// <summary>Maven 公共库镜像：腾讯云（实测最快，可作为 Maven Central 的等价替换）。</summary>
+    public const string TencentMaven = "https://mirrors.cloud.tencent.com/nexus/repository/maven-public";
+
+    /// <summary>Maven 公共库镜像：阿里云（腾讯云不可用时的第二选择）。</summary>
+    public const string AliyunMaven = "https://maven.aliyun.com/repository/public";
 
     /// <summary>官方版本清单（v2 带各版本 releaseTime，用于分组排序）。</summary>
     public const string OfficialVersionManifest = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
@@ -27,6 +37,13 @@ public static class DownloadSources
     /// <summary>涉及加载器官方仓库的库文件，BMCLAPI 是唯一可用镜像（对应 PCL-CE SourceArray）。</summary>
     private static readonly string[] LoaderSourceArray = ["minecraftforge", "fabricmc", "neoforged"];
 
+    /// <summary>Maven Central 的常见官方域名（可以被公共 Maven 镜像等价替换）。</summary>
+    private static readonly string[] MavenCentralRoots =
+    [
+        "https://repo1.maven.org/maven2",
+        "https://repo.maven.apache.org/maven2"
+    ];
+
     /// <summary>按官方/镜像优先级排序 URL（对应 PCL-CE DlSourceOrder / DlVersionListOrder；Union 顺带去重）。</summary>
     public static IReadOnlyList<string> OrderUrls(
         IEnumerable<string> officialUrls,
@@ -41,9 +58,14 @@ public static class DownloadSources
     {
         var preferMojang = versionListSource == (int)DownloadSourceMode.OfficialOnly
             || (versionListSource == (int)DownloadSourceMode.OfficialAuto && mojangFast);
-        return preferMojang
-            ? [OfficialVersionManifest, LegacyOfficialVersionManifest, BmclapiVersionManifest]
+        var urls = preferMojang
+            ? new List<string> { OfficialVersionManifest, LegacyOfficialVersionManifest, BmclapiVersionManifest }
             : [BmclapiVersionManifest, OfficialVersionManifest, LegacyOfficialVersionManifest];
+
+        // 已知不可用的镜像直接剔除：BMCLAPI 偶发整段不可达，
+        // 留在首位会让每次「进入下载页」都先等一次连接超时。
+        var available = urls.Where(url => !IsKnownUnavailable(url)).ToList();
+        return available.Count > 0 ? available : urls;
     }
 
     /// <summary>Launcher/Meta 文件（版本 JSON、客户端 jar、资源索引等）的源顺序。</summary>
@@ -77,6 +99,26 @@ public static class DownloadSources
             const string neoForgeRelease = "https://maven.neoforged.net/releases";
             const string neoForgeRoot = "https://maven.neoforged.net/";
 
+            // Maven Central：只有腾讯云 / 阿里云能等价替换，不走下面的「截断域名拼 bmclapi」逻辑。
+            // 那段逻辑用 IndexOf("maven") 定位域名，遇到 repo1.maven.org 会命中主机的 "maven"
+            // 子串，拼出 bmclapi2.bangbang93.com/maven.org/maven2/... 这种不存在的地址。
+            var isMavenCentral = MavenCentralRoots.Any(root =>
+                original.StartsWith(root, StringComparison.Ordinal));
+            if (isMavenCentral)
+            {
+                foreach (var root in MavenCentralRoots.Where(root =>
+                             original.StartsWith(root, StringComparison.Ordinal)))
+                {
+                    mirrors.Add(original.Replace(root, TencentMaven));
+                    mirrors.Add(original.Replace(root, AliyunMaven));
+                }
+
+                var centralUrls = policy.PreferMojangForFiles
+                    ? new List<string> { original }.Concat(mirrors).ToList()
+                    : [.. mirrors, original];
+                return centralUrls.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            }
+
             if (original.StartsWith(neoForgeRelease, StringComparison.Ordinal))
             {
                 mirrors.Add(original.Replace(neoForgeRelease, BmclapiBase + "/maven"));
@@ -89,18 +131,10 @@ public static class DownloadSources
                     .Replace("maven.minecraftforge.net", "maven"));
             }
 
-            // 对应 HMCL HMCLDownloadProvider 的额外镜像：NeoForge 官方 ForgeCDN、Maven Central 腾讯镜像
+            // 对应 HMCL HMCLDownloadProvider 的额外镜像：NeoForge 官方 ForgeCDN
             if (original.StartsWith(neoForgeRoot, StringComparison.Ordinal))
             {
                 mirrors.Add(original.Replace(neoForgeRoot, "https://neoforged.forgecdn.net/"));
-            }
-
-            if (original.StartsWith("https://repo1.maven.org/maven2", StringComparison.Ordinal)
-                || original.StartsWith("https://repo.maven.apache.org/maven2", StringComparison.Ordinal))
-            {
-                mirrors.Add(original
-                    .Replace("https://repo1.maven.org/maven2", "https://mirrors.cloud.tencent.com/nexus/repository/maven-public")
-                    .Replace("https://repo.maven.apache.org/maven2", "https://mirrors.cloud.tencent.com/nexus/repository/maven-public"));
             }
 
             var urls = policy.PreferMojangForFiles
@@ -178,19 +212,54 @@ public static class DownloadSources
 
     /// <summary>Mod 文件镜像地址列表（对应 PCL-CE DlSourceModDownloadGet；compSourceSolution：0 镜像 / 1 官方+镜像 / 2 仅官方）。</summary>
     public static IReadOnlyList<string> GetModDownloadUrls(string original, int compSourceSolution)
+        => GetModDownloadUrls(original, compSourceSolution, isModrinth: null);
+
+    /// <summary>
+    /// Mod 文件镜像地址列表。
+    /// <paramref name="isModrinth"/> 为 null 时按 URL 域名自动判断来源；
+    /// Modrinth 官方提供 <c>cdn.modrinth.com</c> 与 <c>cdn-raw.modrinth.com</c> 两个等价 CDN，
+    /// 二者互为兜底——实测其中一个偶发 5xx 时另一个通常仍可用。
+    /// </summary>
+    public static IReadOnlyList<string> GetModDownloadUrls(
+        string original,
+        int compSourceSolution,
+        bool? isModrinth)
     {
+        var fromModrinth = isModrinth
+                           ?? original.Contains("modrinth.com", StringComparison.OrdinalIgnoreCase);
+
+        var mirrors = new List<string>();
         var mirror = original
-            .Replace("https://cdn.modrinth.com", "https://mod.mcimirror.top")
-            .Replace("https://edge.forgecdn.net", "https://mod.mcimirror.top");
+            .Replace("https://cdn.modrinth.com", McimirrorBase)
+            .Replace("https://cdn-raw.modrinth.com", McimirrorBase)
+            .Replace("https://edge.forgecdn.net", McimirrorBase);
+        mirrors.Add(mirror);
+
+        // Modrinth 的另一条官方 CDN：与主 CDN 内容一致，作为换源候选补充
+        if (fromModrinth)
+        {
+            if (original.Contains("cdn-raw.modrinth.com", StringComparison.OrdinalIgnoreCase))
+            {
+                mirrors.Add(original.Replace("cdn-raw.modrinth.com", "cdn.modrinth.com"));
+            }
+            else if (original.Contains("cdn.modrinth.com", StringComparison.OrdinalIgnoreCase))
+            {
+                mirrors.Add(original.Replace("cdn.modrinth.com", "cdn-raw.modrinth.com"));
+            }
+        }
+
         List<string> result = compSourceSolution switch
         {
-            0 => [mirror, mirror],
-            1 => [original, mirror],
-            2 => [original, original],
-            _ => [original]
+            0 => [.. mirrors, original],
+            1 => [original, .. mirrors],
+            2 => [original],
+            _ => [original, .. mirrors]
         };
         result.Add(original);
-        return result.Distinct().ToList();
+        return result
+            .Where(url => !string.IsNullOrWhiteSpace(url))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
     }
 
     /// <summary>
@@ -198,6 +267,9 @@ public static class DownloadSources
     /// 同一文件的候选源按优先级排好后补上镜像变体——
     /// 这样「速度过慢自动换源」才有第二个源可换，而不是反复重试同一个主机。
     /// 只对已知可镜像的 Mojang / maven / 社区 CDN 域名生效，其余地址原样返回。
+    ///
+    /// 已确认**不可用**的镜像会被剔除（见 <see cref="MirrorAvailability"/>）：
+    /// 把死域名留在候选里只会让每次下载都先等一次连接超时。
     /// </summary>
     public static IReadOnlyList<string> ExpandMirrorCandidates(
         IReadOnlyList<string> urls,
@@ -214,20 +286,44 @@ public static class DownloadSources
             AddUnique(expanded, url);
 
             // 已经在镜像上的地址不再展开，避免「镜像的镜像」
-            if (url.Contains("bmclapi2.bangbang93.com", StringComparison.OrdinalIgnoreCase)
-                || url.Contains("mod.mcimirror.top", StringComparison.OrdinalIgnoreCase))
+            if (IsMirrorHost(url))
             {
                 continue;
             }
 
             foreach (var candidate in MirrorVariants(url, policy))
             {
+                // 只跳过「明确探测失败」的镜像；未探测过的仍然纳入候选
+                // （下载器本身有超时与换源，不用为了保守而丢掉可能很快的源）
+                if (IsKnownUnavailable(candidate))
+                {
+                    continue;
+                }
+
                 AddUnique(expanded, candidate);
             }
         }
 
         return expanded;
     }
+
+    /// <summary>该地址是否已经指向某个镜像站。</summary>
+    public static bool IsMirrorHost(string url)
+        => url.Contains("bmclapi2.bangbang93.com", StringComparison.OrdinalIgnoreCase)
+           || url.Contains("mod.mcimirror.top", StringComparison.OrdinalIgnoreCase)
+           || url.Contains("mirrors.cloud.tencent.com", StringComparison.OrdinalIgnoreCase)
+           || url.Contains("maven.aliyun.com", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>镜像是否已被探测为不可用（未探测过返回 false，保持纳入）。</summary>
+    private static bool IsKnownUnavailable(string url)
+    {
+        var host = HostOf(url);
+        return host.Length > 0 && MirrorAvailability.Query(host) == false;
+    }
+
+    /// <summary>取 URL 的主机名（失败返回空串）。</summary>
+    public static string HostOf(string url)
+        => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Host : "";
 
     private static void AddUnique(List<string> list, string url)
     {

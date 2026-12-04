@@ -330,6 +330,12 @@ public sealed class DownloadClient : IDisposable
                         resumeFrom = state.Offset;
                         if (completed)
                         {
+                            // 成功取到数据：登记该镜像可用，后续优先使用（也修正此前的误判）
+                            if (DownloadSources.IsMirrorHost(url))
+                            {
+                                MirrorAvailability.Notify(DownloadSources.HostOf(url), available: true);
+                            }
+
                             File.Move(tempFile, destinationPath, true);
                             return true;
                         }
@@ -356,6 +362,13 @@ public sealed class DownloadClient : IDisposable
                     catch (Exception ex) when (ex is HttpRequestException or IOException or TaskCanceledException or UnauthorizedAccessException)
                     {
                         lastError = ex;
+                        // 镜像主机连不上/超时：登记为不可用，后续候选展开会跳过它，
+                        // 避免每次下载都先在一个死域名上等一次超时（官方源不参与该登记）
+                        if (DownloadSources.IsMirrorHost(url))
+                        {
+                            MirrorAvailability.Notify(DownloadSources.HostOf(url), available: false);
+                        }
+
                         _logger.Warn($"下载失败（第 {attempt + 1} 次）：{url} · {ex.Message}");
                     }
                 }
@@ -478,6 +491,11 @@ public sealed class DownloadClient : IDisposable
             {
                 await DownloadSegmentedAsync(url, tempFile, total, expectedSha1, progress, tuning, cancellationToken)
                     .ConfigureAwait(false);
+                if (DownloadSources.IsMirrorHost(url))
+                {
+                    MirrorAvailability.Notify(DownloadSources.HostOf(url), available: true);
+                }
+
                 _logger.Info($"[多线程] 分段下载完成：{url}（{total / 1024.0 / 1024.0:0.#} MB）");
                 return true;
             }
