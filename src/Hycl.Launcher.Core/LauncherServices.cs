@@ -145,6 +145,8 @@ public sealed class LauncherServices
 
         var javaDetector = new JavaDetector(logger);
         var downloadClient = new DownloadClient(logger, configStore.Config.RetryCount);
+        // 多线程分段 + 慢速换源参数：来自设置页，运行期保存即刻生效
+        downloadClient.ApplyTuning(Download.DownloadTuning.FromConfig(configStore.Config));
         var versionResolver = new VersionResolver(logger);
         var installer = new VersionInstaller(downloadClient, logger, paths.CacheDirectory, javaDetector)
         {

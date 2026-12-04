@@ -41,6 +41,15 @@ public partial class SettingsPageViewModel : ObservableObject
 
     private static readonly string[] RetryOptions = ["0", "1", "2", "3", "5"];
 
+    /// <summary>单个文件的并发连接数（对应 PCL-CE NetTaskSingleFileConnectionLimit，上限 16）。</summary>
+    private static readonly string[] ConnectionOptions = ["1", "2", "4", "8", "12", "16"];
+
+    /// <summary>慢速判定阈值（KB/s）：低于它持续观察窗口即换源。</summary>
+    private static readonly string[] SlowSpeedOptions = ["16", "32", "64", "128", "256", "512"];
+
+    /// <summary>慢速观察窗口（秒）。</summary>
+    private static readonly string[] SlowWindowOptions = ["5", "8", "10", "15", "20", "30"];
+
     /// <summary>游戏内设置（options.txt）的取值档位。</summary>
     private static readonly string[] GuiScaleOptions = ["自动", "1 小", "2 标准", "3 大", "4 最大"];
 
@@ -284,6 +293,10 @@ public partial class SettingsPageViewModel : ObservableObject
     private ToggleRowViewModel? _autoSelectInstanceRow;
     private ComboRowViewModel? _threadsRow;
     private ComboRowViewModel? _retryRow;
+    private ComboRowViewModel? _connectionsRow;
+    private ToggleRowViewModel? _autoSwitchSlowRow;
+    private ComboRowViewModel? _slowSpeedRow;
+    private ComboRowViewModel? _slowWindowRow;
     private ComboRowViewModel? _themeRow;
 
     private ToggleRowViewModel? _gameSettingsEnabledRow;
@@ -600,13 +613,30 @@ public partial class SettingsPageViewModel : ObservableObject
                     "下载重试次数",
                     AddCustom(RetryOptions, config.RetryCount.ToString()),
                     config.RetryCount.ToString()),
+                _connectionsRow = new ComboRowViewModel(
+                    "单文件连接数",
+                    AddCustom(ConnectionOptions, config.SingleFileConnections.ToString()),
+                    config.SingleFileConnections.ToString()),
+                _autoSwitchSlowRow = new ToggleRowViewModel(
+                    "速度过慢时自动换源",
+                    config.AutoSwitchSlowSource),
+                _slowSpeedRow = new ComboRowViewModel(
+                    "慢速判定阈值（KB/s）",
+                    AddCustom(SlowSpeedOptions, config.SlowSpeedLimitKb.ToString()),
+                    config.SlowSpeedLimitKb.ToString()),
+                _slowWindowRow = new ComboRowViewModel(
+                    "慢速观察窗口（秒）",
+                    AddCustom(SlowWindowOptions, config.SlowSpeedSeconds.ToString()),
+                    config.SlowSpeedSeconds.ToString()),
                 _fixAuthlibRow = new ToggleRowViewModel(
                     "升级部分版本的 Authlib",
                     config.FixAuthlib),
                 _autoSelectInstanceRow = new ToggleRowViewModel(
                     "安装新实例后自动选定该实例",
                     config.AutoSelectInstance),
-                new TextLineRowViewModel("镜像源（BMCLAPI / mcimirror）适合国内网络；社区资源在 CurseForge API Key 未配置时依赖镜像源兜底。")
+                new TextLineRowViewModel("镜像源（BMCLAPI / mcimirror）适合国内网络；社区资源在 CurseForge API Key 未配置时依赖镜像源兜底。"),
+                new TextLineRowViewModel("「下载线程数」是同时下载的文件数；「单文件连接数」是同一文件拆成几段并行拉取（仅 ≥8MB 且服务器支持 Range 时生效）。"),
+                new TextLineRowViewModel("开着「速度过慢时自动换源」时：观察窗口内均速低于阈值或完全没有数据，就换下一个候选源续传，不会把重试次数耗在同一个慢源上。")
             ]),
         ]);
 
@@ -1387,6 +1417,30 @@ public partial class SettingsPageViewModel : ObservableObject
         {
             config.RetryCount = ParseNumber(retry);
         }
+
+        if (_connectionsRow?.SelectedOption is { } connections)
+        {
+            config.SingleFileConnections = ParseNumber(connections);
+        }
+
+        if (_autoSwitchSlowRow is not null)
+        {
+            config.AutoSwitchSlowSource = _autoSwitchSlowRow.IsOn;
+        }
+
+        if (_slowSpeedRow?.SelectedOption is { } slowSpeed)
+        {
+            config.SlowSpeedLimitKb = ParseNumber(slowSpeed);
+        }
+
+        if (_slowWindowRow?.SelectedOption is { } slowWindow)
+        {
+            config.SlowSpeedSeconds = ParseNumber(slowWindow);
+        }
+
+        // 下载调优立即生效：下一次下载就用新参数，不需要重启启动器
+        config.Normalize();
+        _services.DownloadClient.ApplyTuning(Download.DownloadTuning.FromConfig(config));
 
         if (_autoUpdateRow is not null)
         {

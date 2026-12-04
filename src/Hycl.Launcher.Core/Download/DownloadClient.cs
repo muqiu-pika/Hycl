@@ -23,16 +23,21 @@ public sealed class DownloadClient : IDisposable
     private readonly LauncherLogger _logger;
     private bool _disposed;
 
+    /// <summary>下载调优参数（连接数/慢速换源/阈值）：由 <see cref="DownloadTuning"/> 提供，可随时更新。</summary>
+    private volatile DownloadTuning _tuning = DownloadTuning.Default;
+
     public DownloadClient(LauncherLogger logger, int retryCount = 3)
     {
         _logger = logger;
         RetryCount = Math.Clamp(retryCount, 0, 10);
+        _tuning = _tuning with { RetryCount = RetryCount };
         _httpClient = new HttpClient(new SocketsHttpHandler
         {
             AutomaticDecompression = DecompressionMethods.All,
             ConnectTimeout = TimeSpan.FromSeconds(30),
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
-            MaxConnectionsPerServer = 64
+            // 单文件最多 16 连接（DownloadTuning.ConnectionsPerFileMax），并发的多文件任务会再叠加
+            MaxConnectionsPerServer = 256
         })
         {
             // 头部超时单独控制；流式读取用每次读取超时，避免大文件被整体超时掐断
@@ -46,7 +51,17 @@ public sealed class DownloadClient : IDisposable
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) HYCL/1.0 (Hyplay Craft Launcher)");
     }
 
-    public int RetryCount { get; set; }
+    public int RetryCount
+    {
+        get => _tuning.RetryCount;
+        set => _tuning = _tuning with { RetryCount = Math.Clamp(value, 0, 10) };
+    }
+
+    /// <summary>当前生效的下载调优参数。</summary>
+    public DownloadTuning Tuning => _tuning;
+
+    /// <summary>应用新的调优参数（设置页保存后调用，立刻对下一次下载生效）。</summary>
+    public void ApplyTuning(DownloadTuning tuning) => _tuning = tuning;
 
     public async Task<string> GetStringAsync(string url, CancellationToken cancellationToken = default)
         => await GetStringAsync([url], cancellationToken).ConfigureAwait(false);
@@ -262,8 +277,10 @@ public sealed class DownloadClient : IDisposable
 
         var candidateUrls = DedupeUrls(urls);
         var tempFile = destinationPath + TempSuffix;
+        var tuning = _tuning;
         Exception? lastError = null;
-        var retryCount = Math.Clamp(RetryCount, 0, 10);
+        var slowSources = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var retryCount = Math.Clamp(tuning.RetryCount, 0, 10);
         try
         {
             for (var attempt = 0; attempt <= retryCount; attempt++)
@@ -271,17 +288,21 @@ public sealed class DownloadClient : IDisposable
                 cancellationToken.ThrowIfCancellationRequested();
                 var resumeFrom = GetResumeLength(tempFile);
 
-                // 大文件且没有断点数据：先尝试多线程分段下载（多连接并行，参考 PCL-CE/HMCL 的大文件策略）。
-                // 服务器不支持 Range 或任一分段失败时回退到下面的单流断点续传
+                // 大文件且没有断点数据：先尝试多线程分段下载（多连接并行，参考 PCL-CE
+                // AdaptiveRangeDownloader / HMCL 的大文件策略），每段都带速度看门狗
                 if (resumeFrom == 0 && expectedSize is >= SegmentedThreshold)
                 {
-                    if (await TryDownloadSegmentedAsync(
+                    var segmented = await TryDownloadSegmentedAsync(
                             candidateUrls,
                             tempFile,
                             expectedSize.Value,
                             expectedSha1,
                             progress,
-                            cancellationToken).ConfigureAwait(false))
+                            tuning,
+                            slowSources,
+                            cancellationToken)
+                        .ConfigureAwait(false);
+                    if (segmented)
                     {
                         File.Move(tempFile, destinationPath, true);
                         return true;
@@ -303,6 +324,7 @@ public sealed class DownloadClient : IDisposable
                                 expectedSize,
                                 expectedSha1,
                                 progress,
+                                tuning,
                                 cancellationToken)
                             .ConfigureAwait(false);
                         resumeFrom = state.Offset;
@@ -315,6 +337,13 @@ public sealed class DownloadClient : IDisposable
                     catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                     {
                         throw;
+                    }
+                    catch (SlowSourceException slow)
+                    {
+                        // 速度过慢/无速度：不占用重试次数，直接换下一个源重下
+                        slowSources.Add(slow.Url);
+                        lastError = slow;
+                        _logger.Warn($"[换源] {slow.Message}；已记录为慢速源，改用下一个候选地址");
                     }
                     catch (ValidationFailure)
                     {
@@ -333,11 +362,8 @@ public sealed class DownloadClient : IDisposable
 
                 await DelayBeforeRetryAsync(attempt, retryCount, cancellationToken).ConfigureAwait(false);
 
-                // 自动换源：整轮候选源都失败后把首选源挪到队尾，下一轮优先尝试其它源
-                if (candidateUrls.Count > 1)
-                {
-                    candidateUrls = candidateUrls.Skip(1).Concat(candidateUrls.Take(1)).ToList();
-                }
+                // 自动换源：慢速源排到队尾，其余保持原有优先级顺序
+                candidateUrls = ReorderBySlowSources(candidateUrls, slowSources);
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -382,20 +408,30 @@ public sealed class DownloadClient : IDisposable
         public long Offset { get; set; } = offset;
     }
 
-    // ---------- 多线程分段下载（大文件；参考 PCL-CE/HMCL 的多连接策略） ----------
+    // ---------- 多线程分段下载（大文件；参考 PCL-CE AdaptiveRangeDownloader / HMCL） ----------
 
     /// <summary>分段下载阈值：≥ 8MB 且已知大小才启用多连接（小文件建连开销反而更慢）。</summary>
     private const long SegmentedThreshold = 8 * 1024 * 1024;
 
-    private const long SegmentMinSize = 2 * 1024 * 1024;
+    /// <summary>单段最小字节数：段太小会把建连开销摊到收益之上。</summary>
+    private const long SegmentMinSize = 1 * 1024 * 1024;
 
-    private const int SegmentMaxCount = 8;
+    /// <summary>分段数上限（对应 PCL-CE MaxSegmentCount 的保守取值；连接数由设置决定）。</summary>
+    private const int SegmentMaxCount = 64;
+
+    /// <summary>单段读取超时：这么久一个字节都没读到时判定该段假死，重连或换源。</summary>
+    private static readonly TimeSpan SegmentReadTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>单段重试次数（对应 PCL-CE MaxSegmentRetries = 2）。</summary>
+    private const int SegmentMaxRetries = 2;
 
     /// <summary>
     /// 对支持 Range 的大文件做多连接并行下载：按候选源顺序找第一个支持分段的服务器，
-    /// 把文件切成 ≤8 段并发写独立临时文件，全部完成后拼接并整体校验。
-    /// 任一分段反复失败 / 服务器不支持 Range / 被取消时清理分段并返回 false，
-    /// 调用方回退到单流断点续传。返回 true 表示已写好 tempFile 且校验通过。
+    /// 把文件切成若干段并发写独立临时文件，全部完成后拼接并整体校验。
+    ///
+    /// 慢速处理（参考 PCL-CE）：整个文件共享一个速度看门狗，窗口内均速低于阈值或完全没数据时，
+    /// 通过 <paramref name="slowSources"/> 记下该源并放弃本轮，由调用方换下一个候选源重下。
+    /// 返回 true 表示已写好 tempFile 且校验通过。
     /// </summary>
     private async Task<bool> TryDownloadSegmentedAsync(
         IReadOnlyList<string> urls,
@@ -403,6 +439,8 @@ public sealed class DownloadClient : IDisposable
         long expectedSize,
         string? expectedSha1,
         IProgress<DownloadByteProgress>? progress,
+        DownloadTuning tuning,
+        HashSet<string> slowSources,
         CancellationToken cancellationToken)
     {
         foreach (var url in urls)
@@ -438,7 +476,7 @@ public sealed class DownloadClient : IDisposable
 
             try
             {
-                await DownloadSegmentedAsync(url, tempFile, total, expectedSha1, progress, cancellationToken)
+                await DownloadSegmentedAsync(url, tempFile, total, expectedSha1, progress, tuning, cancellationToken)
                     .ConfigureAwait(false);
                 _logger.Info($"[多线程] 分段下载完成：{url}（{total / 1024.0 / 1024.0:0.#} MB）");
                 return true;
@@ -447,6 +485,12 @@ public sealed class DownloadClient : IDisposable
             {
                 CleanupSegments(tempFile);
                 throw;
+            }
+            catch (SlowSourceException slow)
+            {
+                CleanupSegments(tempFile);
+                slowSources.Add(slow.Url);
+                _logger.Warn($"[换源] {slow.Message}；改用下一个候选地址重下");
             }
             catch (Exception ex) when (ex is HttpRequestException or IOException or TaskCanceledException or UnauthorizedAccessException)
             {
@@ -474,30 +518,36 @@ public sealed class DownloadClient : IDisposable
         return contentRange?.Length is { } length && length > 0 ? length : response.Content.Headers.ContentLength;
     }
 
+    /// <summary>
+    /// 多连接并行分段下载（参考 PCL-CE AdaptiveRangeDownloader 的段队列 + HMCL 的候选源重试）：
+    /// 按连接数并发拉取独立分段，任一连接假死/读超时只重连该段；
+    /// 整个文件共享一个速度看门狗，均速过低时抛 <see cref="SlowSourceException"/> 由上层换源。
+    /// </summary>
     private async Task DownloadSegmentedAsync(
         string url,
         string tempFile,
         long total,
         string? expectedSha1,
         IProgress<DownloadByteProgress>? progress,
+        DownloadTuning tuning,
         CancellationToken cancellationToken)
     {
         var segmentCount = (int)Math.Clamp(total / SegmentMinSize, 2, SegmentMaxCount);
-        var segmentLength = total / segmentCount;
+        var segmentLength = (total + segmentCount - 1) / segmentCount;
         var boundaries = new (long Start, long End)[segmentCount];
         for (var index = 0; index < segmentCount; index++)
         {
             var start = index * segmentLength;
-            var end = index == segmentCount - 1 ? total - 1 : start + segmentLength - 1;
+            var end = Math.Min(total - 1, start + segmentLength - 1);
             boundaries[index] = (start, end);
         }
 
         var received = 0L;
-        var gate = new object();
+        var progressGate = new object();
         void ReportSegment(int read)
         {
             long snapshot;
-            lock (gate)
+            lock (progressGate)
             {
                 received += read;
                 snapshot = received;
@@ -506,92 +556,55 @@ public sealed class DownloadClient : IDisposable
             progress?.Report(new DownloadByteProgress(snapshot, total));
         }
 
-        var queue = new ConcurrentQueue<int>(Enumerable.Range(0, segmentCount));
-        var workers = Enumerable.Range(0, Math.Min(segmentCount, 4)).Select(async _ =>
-        {
-            while (!cancellationToken.IsCancellationRequested && queue.TryDequeue(out var index))
+        // 速度看门狗：没数据（≈0）或均速低于阈值 → 判定该源不可用，终止本轮并交由上层换源
+        var watchdog = new SpeedWatchdog(tuning.SlowSpeedMinBytesPerSecond, tuning.SlowWindow);
+        using var slowCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        using var watchdogTimer = new Timer(
+            _ =>
             {
-                var (start, end) = boundaries[index];
-                var segmentFile = tempFile + $".seg{index}";
-                var expectedSegmentLength = end - start + 1;
-                var retry = 0;
-                while (true)
+                try
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    TryDelete(segmentFile);
-                    try
+                    if (watchdog.ShouldSwitch())
                     {
-                        var downloaded = 0L;
-                        using var request = new HttpRequestMessage(HttpMethod.Get, url);
-                        request.Headers.Range = new RangeHeaderValue(start, end);
-                        using var response = await GetResponseAsync(request, cancellationToken, 45).ConfigureAwait(false);
-                        if (response.StatusCode != HttpStatusCode.PartialContent)
-                        {
-                            throw new IOException($"服务器未返回分段内容（{(int)response.StatusCode}）");
-                        }
-
-                        await using (var source = await response.Content
-                                         .ReadAsStreamAsync(cancellationToken).ConfigureAwait(false))
-                        await using (var target = new FileStream(
-                                         segmentFile,
-                                         FileMode.Create,
-                                         FileAccess.Write,
-                                         FileShare.None,
-                                         81920,
-                                         true))
-                        {
-                            var buffer = new byte[131072];
-                            using var readTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-                            using var readLinked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, readTimeout.Token);
-                            while (true)
-                            {
-                                int read;
-                                try
-                                {
-                                    read = await source.ReadAsync(buffer, readLinked.Token).ConfigureAwait(false);
-                                }
-                                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-                                {
-                                    throw new IOException($"分段读取超时（seg{index}）");
-                                }
-
-                                if (read <= 0)
-                                {
-                                    break;
-                                }
-
-                                readTimeout.CancelAfter(TimeSpan.FromSeconds(60));
-                                await target.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
-                                downloaded += read;
-                                ReportSegment(read);
-                            }
-                        }
-
-                        if (downloaded != expectedSegmentLength)
-                        {
-                            throw new IOException($"分段长度不符（seg{index} 期望 {expectedSegmentLength}，实际 {downloaded}）");
-                        }
-
-                        break;
-                    }
-                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                    {
-                        throw;
-                    }
-                    catch (Exception ex) when (ex is HttpRequestException or IOException or TaskCanceledException)
-                    {
-                        if (++retry > 3)
-                        {
-                            throw;
-                        }
-
-                        _logger.Warn($"[多线程] 分段 seg{index} 第 {retry} 次重试：{ex.Message}");
-                        await DelayBeforeRetryAsync(retry, 3, cancellationToken).ConfigureAwait(false);
+                        slowCts.Cancel();
                     }
                 }
+                catch (ObjectDisposedException)
+                {
+                    // 下载已结束，看门狗已释放
+                }
+            },
+            null,
+            TimeSpan.FromSeconds(1),
+            TimeSpan.FromSeconds(1));
+
+        var queue = new ConcurrentQueue<int>(Enumerable.Range(0, segmentCount));
+        var workerCount = Math.Clamp(tuning.ConnectionsPerFile, 1, Math.Min(segmentCount, DownloadTuning.ConnectionsPerFileMax));
+        var workers = Enumerable.Range(0, workerCount).Select(async _ =>
+        {
+            // 每轮一个分段：段失败只重连该段，不影响其它连接
+            while (!slowCts.IsCancellationRequested && queue.TryDequeue(out var index))
+            {
+                await DownloadSegmentAsync(url, tempFile, index, boundaries[index], watchdog, ReportSegment, slowCts.Token, cancellationToken)
+                    .ConfigureAwait(false);
             }
         }).ToArray();
-        await Task.WhenAll(workers).ConfigureAwait(false);
+
+        try
+        {
+            await Task.WhenAll(workers).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (slowCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            // 看门狗判定慢速：抛出可换源的异常，由调用方换下一个候选地址
+            throw new SlowSourceException(url, watchdog.BytesPerSecond);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (queue.Count > 0)
+        {
+            throw new IOException($"分段未全部完成（剩余 {queue.Count} 段）：{url}");
+        }
 
         // 全部分段完成：拼接成最终临时文件
         await using (var target = new FileStream(
@@ -625,6 +638,121 @@ public sealed class DownloadClient : IDisposable
         }
     }
 
+    /// <summary>
+    /// 拉取单个分段：失败/读超时按 <see cref="SegmentMaxRetries"/> 重连同一段；
+    /// 每次成功读取都回报给速度看门狗。
+    /// </summary>
+    private async Task DownloadSegmentAsync(
+        string url,
+        string tempFile,
+        int index,
+        (long Start, long End) range,
+        SpeedWatchdog watchdog,
+        Action<int> reportSegment,
+        CancellationToken slowToken,
+        CancellationToken cancellationToken)
+    {
+        var (start, end) = range;
+        var segmentFile = tempFile + $".seg{index}";
+        var expectedSegmentLength = end - start + 1;
+        var retry = 0;
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (slowToken.IsCancellationRequested)
+            {
+                return;
+            }
+
+            TryDelete(segmentFile);
+            try
+            {
+                var downloaded = 0L;
+                using var request = new HttpRequestMessage(HttpMethod.Get, url);
+                request.Headers.Range = new RangeHeaderValue(start, end);
+                using var response = await GetResponseAsync(request, cancellationToken, 45).ConfigureAwait(false);
+                if (response.StatusCode != HttpStatusCode.PartialContent)
+                {
+                    throw new IOException($"服务器未返回分段内容（{(int)response.StatusCode}）");
+                }
+
+                await using (var source = await response.Content
+                                 .ReadAsStreamAsync(cancellationToken).ConfigureAwait(false))
+                await using (var target = new FileStream(
+                                 segmentFile,
+                                 FileMode.Create,
+                                 FileAccess.Write,
+                                 FileShare.None,
+                                 81920,
+                                 true))
+                {
+                    var buffer = new byte[131072];
+                    using var readTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, slowToken);
+                    while (true)
+                    {
+                        int read;
+                        readTimeout.CancelAfter(SegmentReadTimeout);
+                        try
+                        {
+                            read = await source.ReadAsync(buffer, readTimeout.Token).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (slowToken.IsCancellationRequested
+                                                                 && !cancellationToken.IsCancellationRequested)
+                        {
+                            // 慢速换源：直接放弃该段，不再重试
+                            return;
+                        }
+                        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                        {
+                            // 段内读超时（假死连接）：重连同一段
+                            throw new IOException($"分段读取超时（seg{index}）");
+                        }
+                        finally
+                        {
+                            readTimeout.CancelAfter(Timeout.InfiniteTimeSpan);
+                        }
+
+                        if (read <= 0)
+                        {
+                            break;
+                        }
+
+                        await target.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                        downloaded += read;
+                        watchdog.Report(read);
+                        reportSegment(read);
+                    }
+                }
+
+                if (downloaded != expectedSegmentLength)
+                {
+                    throw new IOException($"分段长度不符（seg{index} 期望 {expectedSegmentLength}，实际 {downloaded}）");
+                }
+
+                return;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or IOException or TaskCanceledException)
+            {
+                if (slowToken.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                if (++retry > SegmentMaxRetries)
+                {
+                    throw;
+                }
+
+                _logger.Warn($"[多线程] 分段 seg{index} 第 {retry} 次重试：{ex.Message}");
+                await DelayBeforeRetryAsync(retry, SegmentMaxRetries, cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
     private static void CleanupSegments(string tempFile)
     {
         for (var index = 0; index < SegmentMaxCount; index++)
@@ -641,6 +769,7 @@ public sealed class DownloadClient : IDisposable
         long? expectedSize,
         string? expectedSha1,
         IProgress<DownloadByteProgress>? progress,
+        DownloadTuning tuning,
         CancellationToken cancellationToken)
     {
         var resumeFrom = state.Offset;
@@ -685,16 +814,47 @@ public sealed class DownloadClient : IDisposable
             var buffer = new byte[81920];
             using var readTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             using var readLinked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, readTimeout.Token);
+
+            // 速度看门狗：均速低于阈值（含完全没数据）时判定该源不可用，抛慢速异常交由上层换源
+            var watchdog = new SpeedWatchdog(tuning.SlowSpeedMinBytesPerSecond, tuning.SlowWindow);
+            using var slowGate = new CancellationTokenSource();
+            using var watchdogTimer = new Timer(
+                _ =>
+                {
+                    try
+                    {
+                        if (watchdog.ShouldSwitch())
+                        {
+                            slowGate.Cancel();
+                        }
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        // 下载已结束
+                    }
+                },
+                null,
+                TimeSpan.FromSeconds(1),
+                TimeSpan.FromSeconds(1));
+
+            using var readGate = CancellationTokenSource.CreateLinkedTokenSource(readLinked.Token, slowGate.Token);
             while (true)
             {
                 int read;
                 try
                 {
-                    read = await source.ReadAsync(buffer, readLinked.Token).ConfigureAwait(false);
+                    read = await source.ReadAsync(buffer, readGate.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (slowGate.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+                {
+                    // 慢速换源：保留已写数据作为续传起点，由上层换下一个候选地址继续
+                    state.Offset = received;
+                    throw new SlowSourceException(url, watchdog.BytesPerSecond);
                 }
                 catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
                 {
                     // 60 秒没有读到任何数据：视为连接假死，交给上层换源/重试
+                    state.Offset = received;
                     throw new IOException($"读取超时：{url}");
                 }
 
@@ -706,6 +866,7 @@ public sealed class DownloadClient : IDisposable
                 readTimeout.CancelAfter(TimeSpan.FromSeconds(60));
                 await target.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
                 received += read;
+                watchdog.Report(read);
                 progress?.Report(new DownloadByteProgress(received, total));
             }
         }
@@ -809,6 +970,25 @@ public sealed class DownloadClient : IDisposable
 
     private static IReadOnlyList<string> DedupeUrls(IReadOnlyList<string> urls)
         => urls.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+    /// <summary>
+    /// 按慢速记录重排候选源：没被判慢的保持原有优先级（官方/镜像策略已经排好序），
+    /// 被判慢的挪到队尾——下次重试优先换源，同时保留它们作为最后的兜底。
+    /// </summary>
+    private static IReadOnlyList<string> ReorderBySlowSources(
+        IReadOnlyList<string> urls,
+        HashSet<string> slowSources)
+    {
+        if (slowSources.Count == 0 || urls.Count < 2)
+        {
+            return urls;
+        }
+
+        return urls
+            .Where(url => !slowSources.Contains(url))
+            .Concat(urls.Where(slowSources.Contains))
+            .ToList();
+    }
 
     public static string ComputeSha1(string filePath)
     {

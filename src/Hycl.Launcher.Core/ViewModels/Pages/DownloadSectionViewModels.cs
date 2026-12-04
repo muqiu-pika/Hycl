@@ -168,6 +168,10 @@ public partial class InstallTaskViewModel : ObservableObject
     [ObservableProperty]
     private string _transferText = "";
 
+    /// <summary>当前下载速度的展示文本（例如「2.4 MB/s」）；无速度时为空。</summary>
+    [ObservableProperty]
+    private string _speedText = "";
+
     [ObservableProperty]
     private double _progressPercent;
 
@@ -827,7 +831,8 @@ public partial class InstallTaskViewModel : ObservableObject
         var bytes = aggregated.BytesTotal > 0
             ? $"{FormatBytes(aggregated.BytesDone)} / {FormatBytes(aggregated.BytesTotal)}"
             : "";
-        TransferText = string.Join(" · ", new[] { files, bytes }.Where(x => x.Length > 0));
+        SpeedText = aggregated.BytesPerSecond > 0 ? FormatSpeed(aggregated.BytesPerSecond) : "";
+        TransferText = string.Join(" · ", new[] { files, bytes, SpeedText }.Where(x => x.Length > 0));
 
         var remaining = aggregated.RemainingFiles > 0
             ? $"剩余 {aggregated.RemainingFiles} 个文件"
@@ -844,9 +849,21 @@ public partial class InstallTaskViewModel : ObservableObject
         return aggregated;
     }
 
-    private static string FormatBytes(double bytes)
+    /// <summary>速度展示：≥1 MB/s 用 MB/s，否则用 KB/s（与 PCL-CE / HMCL 的下载面板一致）。</summary>
+    private static string FormatSpeed(double bytesPerSecond)
     {
-        if (bytes <= 0)
+        if (bytesPerSecond <= 0)
+        {
+            return "";
+        }
+
+        return bytesPerSecond >= 1024 * 1024
+            ? $"{bytesPerSecond / 1024d / 1024d:0.##} MB/s"
+            : $"{bytesPerSecond / 1024d:0.#} KB/s";
+    }
+
+    private static string FormatBytes(double bytes)
+    {        if (bytes <= 0)
         {
             return "0 B";
         }

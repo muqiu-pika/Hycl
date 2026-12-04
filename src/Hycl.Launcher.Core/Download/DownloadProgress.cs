@@ -1,7 +1,7 @@
 namespace Hycl.Launcher.Core.Download;
 
 /// <summary>单文件下载进度。</summary>
-public sealed record DownloadByteProgress(long ReceivedBytes, long TotalBytes)
+public sealed record DownloadByteProgress(long ReceivedBytes, long TotalBytes, double BytesPerSecond = 0)
 {
     public double Percentage => TotalBytes <= 0 ? 0 : Math.Clamp((double)ReceivedBytes / TotalBytes, 0, 1);
 }
@@ -21,7 +21,8 @@ public sealed record InstallProgress(
     double BytesTotal,
     int StepIndex = 0,
     int StepCount = 0,
-    double OverallPercent = 0)
+    double OverallPercent = 0,
+    double BytesPerSecond = 0)
 {
     /// <summary>
     /// 本步进度（0~1）。文件数可用时取“已完成文件数 / 总文件数”；
@@ -137,6 +138,8 @@ internal sealed class InstallProgressCounter
     private long _completedBytes;
     private long _currentReceived;
     private long _currentExpected;
+    private double _bytesPerSecond;
+    private long _lastSpeedTick = System.Diagnostics.Stopwatch.GetTimestamp();
 
     public InstallProgressCounter(IProgress<InstallProgress>? sink)
     {
@@ -173,6 +176,8 @@ internal sealed class InstallProgressCounter
                 _bytesTotal += _currentExpected;
             }
 
+            _bytesPerSecond = 0;
+            _lastSpeedTick = System.Diagnostics.Stopwatch.GetTimestamp();
             Publish();
         }
     }
@@ -181,11 +186,23 @@ internal sealed class InstallProgressCounter
     {
         lock (_lock)
         {
+            var previous = _currentReceived;
             _currentReceived = Math.Max(_currentReceived, Math.Max(0, received));
             if (_currentExpected <= 0 && total > 0)
             {
                 _currentExpected = total;
                 _bytesTotal += total;
+            }
+
+            // 速度按增量实测：所有调用点（版本安装/加载器/社区资源）都自动带上实时速度，
+            // 无需各自改签名。窗口小于 200ms 时沿用上一次值，避免高频回调把速度抖成尖峰。
+            var now = System.Diagnostics.Stopwatch.GetTimestamp();
+            var elapsed = (now - _lastSpeedTick) / (double)System.Diagnostics.Stopwatch.Frequency;
+            var delta = _currentReceived - previous;
+            if (delta > 0 && elapsed >= 0.2)
+            {
+                _bytesPerSecond = delta / elapsed;
+                _lastSpeedTick = now;
             }
 
             _itemBytes = FormatBytes(_currentReceived, total > 0 ? total : _currentExpected);
@@ -209,6 +226,7 @@ internal sealed class InstallProgressCounter
             _currentExpected = 0;
             _itemName = "";
             _itemBytes = "";
+            _bytesPerSecond = 0;
             Publish();
         }
     }
@@ -232,7 +250,8 @@ internal sealed class InstallProgressCounter
             _filesDone,
             _filesTotal,
             _completedBytes + _currentReceived,
-            _bytesTotal));
+            _bytesTotal,
+            BytesPerSecond: _bytesPerSecond));
     }
 
     private static string FormatBytes(long received, long total)

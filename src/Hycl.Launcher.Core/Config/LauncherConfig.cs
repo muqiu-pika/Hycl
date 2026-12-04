@@ -105,6 +105,21 @@ public sealed class LauncherConfig
 
     public int RetryCount { get; set; } = 3;
 
+    /// <summary>
+    /// 单个文件的最大并发连接数（对应 PCL-CE NetTaskSingleFileConnectionLimit，默认 8）。
+    /// 只对大文件（≥8MB 且服务器支持 Range）生效，小文件仍走单连接。
+    /// </summary>
+    public int SingleFileConnections { get; set; } = 8;
+
+    /// <summary>速度过慢/无速度时自动换源重下（对应 PCL-CE 的慢速分段恢复思路）。</summary>
+    public bool AutoSwitchSlowSource { get; set; } = true;
+
+    /// <summary>慢速阈值（KB/s）：低于该速度持续 <see cref="SlowSpeedSeconds"/> 秒即换源。</summary>
+    public int SlowSpeedLimitKb { get; set; } = 64;
+
+    /// <summary>慢速判定的观察窗口（秒）。</summary>
+    public int SlowSpeedSeconds { get; set; } = 10;
+
     /// <summary>社区资源源策略：0 镜像优先 / 1 官方优先（失败转镜像）/ 2 仅官方（对应 PCL-CE ToolDownloadMod）。</summary>
     public int CommunitySourceSolution { get; set; } = 1;
 
@@ -197,6 +212,9 @@ public sealed class LauncherConfig
         WindowHeight = Math.Clamp(WindowHeight, 240, 4320);
         DownloadThreads = Math.Clamp(DownloadThreads, 1, 128);
         RetryCount = Math.Clamp(RetryCount, 0, 10);
+        SingleFileConnections = Math.Clamp(SingleFileConnections, 1, 16);
+        SlowSpeedLimitKb = Math.Clamp(SlowSpeedLimitKb, 1, 4096);
+        SlowSpeedSeconds = Math.Clamp(SlowSpeedSeconds, 3, 120);
         VersionListSource = Math.Clamp(VersionListSource, 0, 2);
         FileSource = Math.Clamp(FileSource, 0, 2);
         // 迁移旧版单一下载源字段：仅在用户尚未改动新字段时生效

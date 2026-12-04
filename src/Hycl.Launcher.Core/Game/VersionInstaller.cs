@@ -409,7 +409,9 @@ public sealed partial class VersionInstaller
                 reporter.Stage("下载客户端");
                 var jarPath = Path.Combine(versionDirectory, displayName + ".jar");
                 var client = info.Downloads.Client;
-                var urls = DownloadSources.GetLauncherOrMetaUrls(client.Url, policy);
+                // 展开镜像候选：慢速时才有第二个源可换（对应 HMCL 多候选 / PCL-CE 慢速换源）
+                var urls = DownloadSources.ExpandMirrorCandidates(
+                    DownloadSources.GetLauncherOrMetaUrls(client.Url, policy), policy);
                 reporter.BeginFile(displayName + ".jar", client.Size);
                 await _client.DownloadFileAsync(
                         urls,
@@ -436,7 +438,8 @@ public sealed partial class VersionInstaller
                     var destination = Path.Combine(librariesDirectory, library.RelativePath.Replace('/', Path.DirectorySeparatorChar));
                     reporter.BeginFile(library.RelativePath, library.Size);
                     await _client.DownloadFileAsync(
-                            library.Urls,
+                            // 库文件的候选源再补一层镜像变体：慢速时能换到 bmclapi 的 maven
+                            DownloadSources.ExpandMirrorCandidates(library.Urls, policy),
                             destination,
                             library.Size > 0 ? library.Size : null,
                             library.Sha1,
@@ -466,7 +469,8 @@ public sealed partial class VersionInstaller
                     var logDirectory = Path.Combine(gameDirectory, "assets", "log_configs");
                     var destination = Path.Combine(logDirectory, (logFile.Path ?? logFile.Id ?? "client") + ".xml");
                     await _client.DownloadFileAsync(
-                            DownloadSources.GetLauncherOrMetaUrls(logFile.Url, policy),
+                            DownloadSources.ExpandMirrorCandidates(
+                                DownloadSources.GetLauncherOrMetaUrls(logFile.Url, policy), policy),
                             destination,
                             logFile.Size > 0 ? logFile.Size : null,
                             logFile.Sha1,
@@ -765,7 +769,9 @@ public sealed partial class VersionInstaller
             Directory.CreateDirectory(Path.GetDirectoryName(indexPath)!);
             await _client
                 .DownloadFileAsync(
-                    DownloadSources.GetLauncherOrMetaUrls(assetIndex.Url, DownloadPolicy.Default),
+                    DownloadSources.ExpandMirrorCandidates(
+                        DownloadSources.GetLauncherOrMetaUrls(assetIndex.Url, DownloadPolicy.Default),
+                        DownloadPolicy.Default),
                     indexPath,
                     assetIndex.Size > 0 ? assetIndex.Size : null,
                     assetIndex.Sha1,
@@ -797,7 +803,7 @@ public sealed partial class VersionInstaller
                 var destination = Path.Combine(librariesDirectory, library.RelativePath.Replace('/', Path.DirectorySeparatorChar));
                 reporter.BeginFile(library.RelativePath, library.Size);
                 await _client.DownloadFileAsync(
-                        library.Urls,
+                        DownloadSources.ExpandMirrorCandidates(library.Urls, DownloadPolicy.Default),
                         destination,
                         library.Size > 0 ? library.Size : null,
                         library.Sha1,
@@ -869,7 +875,8 @@ public sealed partial class VersionInstaller
                 var prefix = obj.Hash[..2];
                 var destination = Path.Combine(objectsDirectory, prefix, obj.Hash);
                 var officialUrl = $"{DownloadSources.OfficialAssets}/{prefix}/{obj.Hash}";
-                var urls = DownloadSources.GetAssetUrls(officialUrl, policy);
+                var urls = DownloadSources.ExpandMirrorCandidates(
+                    DownloadSources.GetAssetUrls(officialUrl, policy), policy);
                 reporter.BeginFile(obj.Hash, obj.Size);
                 await _client.DownloadFileAsync(urls, destination, obj.Size, obj.Hash, null, cancellationToken)
                     .ConfigureAwait(false);

@@ -17,7 +17,7 @@ public enum DownloadSourceMode
 /// 一次下载流程的源决策输入：版本列表源与文件源独立成档（对应 PCL-CE 的
 /// Config.Download.VersionListSource / FileSource），官方延迟探测结果影响排序。
 /// </summary>
-public sealed record DownloadPolicy(int VersionListSource, int FileSource, bool MojangFast)
+public sealed record DownloadPolicy(int VersionListSource, int FileSource, bool MojangFast, int CompSourceSolution = 1)
 {
     public static readonly DownloadPolicy Default =
         new((int)DownloadSourceMode.OfficialAuto, (int)DownloadSourceMode.OfficialAuto, false);
@@ -33,5 +33,9 @@ public sealed record DownloadPolicy(int VersionListSource, int FileSource, bool 
         || (VersionListSource == (int)DownloadSourceMode.OfficialAuto && MojangFast);
 
     public static DownloadPolicy FromConfig(Config.LauncherConfig config, bool mojangFast = false) =>
-        new(config.VersionListSource, config.FileSource, mojangFast || DownloadSourceMonitor.MojangFast);
+        new(
+            config.VersionListSource,
+            config.FileSource,
+            mojangFast || DownloadSourceMonitor.MojangFast,
+            config.CommunitySourceSolution);
 }

@@ -1630,6 +1630,18 @@
                                        TextTrimming="CharacterEllipsis"
                                        ToolTip.Tip="{Binding Install.CurrentDetailText}" />
 
+                            <!-- 实时下载速度（多线程分段 / 慢速换源的观测量） -->
+                            <TextBlock Grid.Row="2"
+                                       Grid.ColumnSpan="4"
+                                       HorizontalAlignment="Right"
+                                       Height="16"
+                                       FontSize="11"
+                                       FontWeight="SemiBold"
+                                       VerticalAlignment="Center"
+                                       Foreground="{DynamicResource PrimaryDeepBrush}"
+                                       Text="{Binding Install.SpeedText}"
+                                       IsVisible="{Binding Install.SpeedText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+
                             <ItemsControl Grid.Row="3"
                                           Grid.ColumnSpan="4"
                                           Height="18"

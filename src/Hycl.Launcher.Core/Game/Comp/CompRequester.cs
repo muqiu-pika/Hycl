@@ -221,7 +221,20 @@ public sealed class CompRequester(DownloadClient client, LauncherConfig config, 
         IProgress<DownloadByteProgress>? progress,
         CancellationToken cancellationToken)
         => await client
-            .DownloadFileAsync(urls, destinationPath, expectedSize, hash, progress, cancellationToken)
+            .DownloadFileAsync(
+                // 社区文件同样展开镜像候选（官方 CDN ↔ mcimirror）：慢速时才有源可换
+                DownloadSources.ExpandMirrorCandidates(
+                    urls,
+                    new DownloadPolicy(
+                        config.VersionListSource,
+                        config.FileSource,
+                        DownloadSourceMonitor.MojangFast,
+                        config.CommunitySourceSolution)),
+                destinationPath,
+                expectedSize,
+                hash,
+                progress,
+                cancellationToken)
             .ConfigureAwait(false);
 }
 

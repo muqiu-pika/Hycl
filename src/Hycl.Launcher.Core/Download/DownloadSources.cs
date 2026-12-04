@@ -192,4 +192,104 @@ public static class DownloadSources
         result.Add(original);
         return result.Distinct().ToList();
     }
+
+    /// <summary>
+    /// 候选地址的多样本展开（参考 HMCL DownloadCandidates 的多候选思路）：
+    /// 同一文件的候选源按优先级排好后补上镜像变体——
+    /// 这样「速度过慢自动换源」才有第二个源可换，而不是反复重试同一个主机。
+    /// 只对已知可镜像的 Mojang / maven / 社区 CDN 域名生效，其余地址原样返回。
+    /// </summary>
+    public static IReadOnlyList<string> ExpandMirrorCandidates(
+        IReadOnlyList<string> urls,
+        DownloadPolicy policy)
+    {
+        var expanded = new List<string>();
+        foreach (var url in urls)
+        {
+            if (string.IsNullOrWhiteSpace(url))
+            {
+                continue;
+            }
+
+            AddUnique(expanded, url);
+
+            // 已经在镜像上的地址不再展开，避免「镜像的镜像」
+            if (url.Contains("bmclapi2.bangbang93.com", StringComparison.OrdinalIgnoreCase)
+                || url.Contains("mod.mcimirror.top", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            foreach (var candidate in MirrorVariants(url, policy))
+            {
+                AddUnique(expanded, candidate);
+            }
+        }
+
+        return expanded;
+    }
+
+    private static void AddUnique(List<string> list, string url)
+    {
+        if (!list.Contains(url, StringComparer.OrdinalIgnoreCase))
+        {
+            list.Add(url);
+        }
+    }
+
+    /// <summary>单个地址的镜像变体（库 / meta / 资产 / 社区 CDN 各自的映射见对应 Get*Urls）。</summary>
+    private static IEnumerable<string> MirrorVariants(string url, DownloadPolicy policy)
+    {
+        // 按域名只取对应的那一套映射：否则会把 piston 地址同时套成
+        // bmclapi/maven、bmclapi/libraries、bmclapi/assets 三个根本不存在的路径。
+        if (url.Contains("cdn.modrinth.com", StringComparison.OrdinalIgnoreCase)
+            || url.Contains("edge.forgecdn.net", StringComparison.OrdinalIgnoreCase))
+        {
+            var mirror = GetModDownloadUrls(url, policy.CompSourceSolution)
+                .FirstOrDefault(candidate => candidate.Contains("mod.mcimirror.top", StringComparison.OrdinalIgnoreCase));
+            if (mirror is not null && !mirror.Equals(url, StringComparison.OrdinalIgnoreCase))
+            {
+                yield return mirror;
+            }
+
+            yield break;
+        }
+
+        if (url.Contains("resources.download.minecraft.net", StringComparison.OrdinalIgnoreCase)
+            || url.Contains("/assets/objects/", StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (var candidate in GetAssetUrls(url, policy))
+            {
+                if (!candidate.Equals(url, StringComparison.OrdinalIgnoreCase))
+                {
+                    yield return candidate;
+                }
+            }
+
+            yield break;
+        }
+
+        if (url.Contains("maven", StringComparison.OrdinalIgnoreCase)
+            || url.Contains("libraries.minecraft.net", StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (var candidate in GetLibraryUrls(url, policy))
+            {
+                if (!candidate.Equals(url, StringComparison.OrdinalIgnoreCase))
+                {
+                    yield return candidate;
+                }
+            }
+
+            yield break;
+        }
+
+        // 其余（版本 JSON / 客户端 jar / 日志配置等 piston 与 launcher 域名）
+        foreach (var metaCandidate in GetLauncherOrMetaUrls(url, policy))
+        {
+            if (!metaCandidate.Equals(url, StringComparison.OrdinalIgnoreCase))
+            {
+                yield return metaCandidate;
+            }
+        }
+    }
 }
