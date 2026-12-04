@@ -31,6 +31,15 @@ public partial class MainWindow : Window
     /// <summary>标题栏缩放层：与页面区共用同一倍率。</summary>
     private UiScaleHost? _titleBarScale;
 
+    /// <summary>页面区缩放层（算出页面区实际倍率后，标题栏取同一值）。</summary>
+    private UiScaleHost? _pageScale;
+
+    /// <summary>页面内容区容器：其尺寸决定缩放倍率。</summary>
+    private Grid? _contentArea;
+
+    /// <summary>顶栏/页面区倍率同步的重入标记（阻断「改行高 → 内容区变高 → 重算倍率」的循环）。</summary>
+    private bool _syncingTitleBarScale;
+
     /// <summary>最外层 Grid：第一行是标题栏，行高需随缩放倍率同步调整。</summary>
     private Grid? _rootGrid;
 
@@ -131,7 +140,33 @@ public partial class MainWindow : Window
         _pageHost = this.FindControl<Panel>("PageHost")
             ?? throw new InvalidOperationException("缺少 PageHost 容器");
         _titleBarScale = this.FindControl<UiScaleHost>("TitleBarScale");
+        _pageScale = this.FindControl<UiScaleHost>("PageScale");
+        _contentArea = this.FindControl<Grid>("ContentArea");
         _rootGrid = this.FindControl<Grid>("RootGrid");
+
+        // 页面区算出倍率后立刻同步顶栏：两者必须严格一致，否则顶栏会与内容脱节。
+        // 行高变化会让内容区高度变化 → 页面区重算倍率 → 再次触发本回调，
+        // 用重入标记阻断这个循环（一次同步足够，剩下的交给下一次窗口尺寸变化）。
+        if (_pageScale is not null)
+        {
+            _pageScale.ScaleApplied += (_, _) =>
+            {
+                if (_syncingTitleBarScale)
+                {
+                    return;
+                }
+
+                _syncingTitleBarScale = true;
+                try
+                {
+                    UpdateTitleBarScale();
+                }
+                finally
+                {
+                    _syncingTitleBarScale = false;
+                }
+            };
+        }
 
         // 首帧前只读一个开关：关闭启动动画的用户不会看到静态启动层（与优化前一致）。
         // 正式配置加载仍在首帧之后，这里只流式解析 config.json 的 enableAnimations。
@@ -221,10 +256,13 @@ public partial class MainWindow : Window
             return (Width, Height);
         }
 
-        // 用 WorkingArea 而不是 Bounds：要排除任务栏，否则窗口底部会被挡住。
-        // Scaling 已是系统 DPI 缩放，WorkingArea 给出的是逻辑像素，可直接当作窗口尺寸。
+        // 关键：Avalonia 的 WorkingArea 在 Windows 上给的是**物理像素**
+        // （实测 150% 缩放的 1920×1080 屏幕报告为 1920×1008），
+        // 而 Window.Width/Height 用的是**逻辑像素**。
+        // 不除以 Scaling 会开出比屏幕大 1.5 倍的窗口、右侧与底部内容被屏幕裁掉。
+        var scaling = screen.Scaling > 0 ? screen.Scaling : 1;
         var workArea = screen.WorkingArea;
-        return LauncherWindowSizing.Resolve(workArea.Width, workArea.Height);
+        return LauncherWindowSizing.Resolve(workArea.Width / scaling, workArea.Height / scaling);
     }
 
     /// <summary>用户是否关闭了启动动画（首帧前已读取，供 App 决定是否先备好服务再 Show）。</summary>
@@ -902,9 +940,10 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// 让标题栏跟随页面区一起缩放。
-    /// 标题栏位于固定高度的行内，自身量不到「整窗」尺寸——按自己的可用高度算会永远落到下限，
-    /// 于是窗口放大后顶栏还是原尺寸、与内容脱节。这里按整窗客户区统一算一次，
-    /// 喂给标题栏的 ExplicitScale，并把该行行高同步改为 48×倍率，否则缩放后的顶栏会被裁掉。
+    /// 标题栏位于固定高度 48 的行内，**不能按自身尺寸算倍率**——它的可用高度只有 48，
+    /// 算出来会一直落到下限 0.85，顶栏反而被缩小。
+    /// 正确做法：直接取页面区已经生效的倍率（同源，避免两次独立计算产生微小差异），
+    /// 再反推该行行高 = 48×倍率，否则缩放后的顶栏会被固定行高裁掉。
     /// </summary>
     private void UpdateTitleBarScale()
     {
@@ -914,9 +953,22 @@ public partial class MainWindow : Window
         }
 
         var enabled = _viewModel?.UiScalingEnabled ?? true;
-        var scale = enabled
-            ? UiScaleHost.ResolveScale(ClientSize.Width, ClientSize.Height)
-            : 1;
+        var scale = 1d;
+        if (enabled)
+        {
+            if (_pageScale is { AppliedScale: > 0 } pageScale)
+            {
+                // 与页面区完全同源
+                scale = pageScale.AppliedScale;
+            }
+            else
+            {
+                // 页面区还没完成首次布局：用客户区尺寸减去标题栏高度估算
+                var estimatedHeight = Math.Max(ClientSize.Height - TitleBarDesignHeight, 1);
+                scale = UiScaleHost.ResolveScale(ClientSize.Width, estimatedHeight);
+            }
+        }
+
         _titleBarScale.ExplicitScale = scale;
 
         if (_rootGrid is { RowDefinitions.Count: > 0 })

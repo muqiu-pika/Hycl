@@ -52,6 +52,14 @@ public static class LauncherWindowSizing
     public const double WorkAreaHeightRatio = 0.70;
 
     /// <summary>
+    /// 边框/阴影安全余量（逻辑像素）。
+    /// 窗口是无边框（WindowDecorations=None），但 Windows 仍会为可调整大小的窗口
+    /// 保留一圈透明阴影边距：实测宽高各多出约 17/34 px。
+    /// 这里预留足够余量，保证窗口外框（含阴影）仍在工作区内，内容不被屏幕边缘裁掉。
+    /// </summary>
+    public const double FrameMargin = 40;
+
+    /// <summary>
     /// 按工作区尺寸算出建议的初始窗口尺寸。
     /// </summary>
     /// <param name="workAreaWidth">屏幕工作区逻辑宽度（排除任务栏）。</param>
@@ -64,20 +72,27 @@ public static class LauncherWindowSizing
             return (DesignWidth, DesignHeight);
         }
 
-        var width = workAreaWidth * WorkAreaRatio;
-        var height = workAreaHeight * WorkAreaHeightRatio;
+        // 可用空间先扣掉边框/阴影余量：保证窗口外框仍完整落在工作区内
+        var usableWidth = Math.Max(workAreaWidth - FrameMargin, 1);
+        var usableHeight = Math.Max(workAreaHeight - FrameMargin, 1);
+
+        var width = usableWidth * WorkAreaRatio;
+        var height = usableHeight * WorkAreaHeightRatio;
 
         // 上限：别让大屏开出巨型窗口
         width = Math.Min(width, MaxWidth);
         height = Math.Min(height, MaxHeight);
 
-        // 下限：不小于最小尺寸；工作区本身宽裕时至少给到设计稿尺寸
-        width = Math.Max(width, DesignWidth);
-        height = Math.Max(height, DesignHeight);
+        // 下限：不小于设计稿尺寸——但**绝不能超过可用空间**。
+        // 小屏（如 1280×720，工作区 1280×672）上 570 的设计稿高度加上边框/阴影
+        // 会让实际窗口高于工作区，右侧与底部内容被屏幕边缘裁掉。
+        // 因此取下限时以可用空间为硬上限。
+        width = Math.Min(Math.Max(width, DesignWidth), usableWidth);
+        height = Math.Min(Math.Max(height, DesignHeight), usableHeight);
 
-        // 屏幕本身很小时以工作区为准：铺满可用空间，但不少于最小尺寸
-        width = Math.Min(width, Math.Max(workAreaWidth, MinWidth));
-        height = Math.Min(height, Math.Max(workAreaHeight, MinHeight));
+        // 兜底：不小于窗口最小尺寸（同样不超过可用空间）
+        width = Math.Max(width, Math.Min(MinWidth, usableWidth));
+        height = Math.Max(height, Math.Min(MinHeight, usableHeight));
 
         return (Math.Round(width), Math.Round(height));
     }
