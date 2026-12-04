@@ -146,6 +146,12 @@ public sealed class LauncherConfig
     public bool EnableAnimations { get; set; } = true;
 
     /// <summary>
+    /// 界面整体等比缩放（默认开启）：字体、图标、间距随窗口大小一起变化。
+    /// 关闭后界面按 900×570 设计稿的固定尺寸显示，窗口变大只增加空白。
+    /// </summary>
+    public bool EnableUiScaling { get; set; } = true;
+
+    /// <summary>
     /// 插件清单（Hycl-online online.json）源地址；空 = 使用内置默认源
     /// （HyclOnlineDefaults.DefaultManifestUrls，raw 直链 + ghproxy 镜像）。
     /// </summary>

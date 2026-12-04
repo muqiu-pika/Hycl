@@ -25,7 +25,9 @@
                 CornerRadius="10"
                 ClipToBounds="True"
                 Background="{DynamicResource AppBackdropBrush}">
-            <Grid RowDefinitions="48,*">
+            <!-- 第一行是标题栏：高度由主窗口按缩放倍率动态设置（48 × 倍率），
+                 否则缩放后的顶栏会被固定行高裁掉 -->
+            <Grid Name="RootGrid" RowDefinitions="48,*">
                 <!-- 个性化背景图片层：贴在最底层，所有页面卡片浮在其上；
                      不透明度由设置页控制，未设置时隐藏。
                      背景铺满 ~900×570 窗口：DecodeWidth 必须高于默认 128，否则必然糊。 -->
@@ -36,12 +38,15 @@
                              Opacity="{Binding BackgroundImageOpacity}"
                              Url="{Binding BackgroundImage}" />
                 <!-- ===== 标题栏：品牌 + 居中胶囊标签 + 窗口控制 ===== -->
+                <!-- 顶栏与页面区用同一个倍率缩放：ExplicitScale 由主窗口按整窗尺寸算出，
+                     行高同步改为 48×倍率，否则缩放后的顶栏会被固定行高裁掉 -->
                 <Border Name="TitleBar"
                         Background="{DynamicResource TitleGradientBrush}"
                         PointerPressed="OnTitleBarPointerPressed"
                         PointerMoved="OnTitleBarPointerMoved"
                         PointerReleased="OnTitleBarPointerReleased"
                         PointerCaptureLost="OnTitleBarPointerCaptureLost">
+                    <c:UiScaleHost Name="TitleBarScale">
                     <Grid ColumnDefinitions="*,Auto,*" Margin="19,0,10,0">
                         <StackPanel Orientation="Horizontal"
                                     Spacing="9"
@@ -92,6 +97,7 @@
                             </Button>
                         </StackPanel>
                     </Grid>
+                    </c:UiScaleHost>
                 </Border>
 
                 <!-- ===== 页面内容 + 轻提示 ===== -->
@@ -99,8 +105,15 @@
                     <!--
                         四个页面一次性挂到这里，之后只切换 IsVisible：
                         与“每次替换 Content”相比，避免了重新挂载导致的样式重算与模板重建。
+
+                        UiScaleHost 把整页按窗口尺寸等比缩放：字体、图标、间距一起变化，
+                        视觉密度始终与 900×570 设计稿一致。用布局变换实现，
+                        文字按缩放后尺寸重新排版、矢量图标重新栅格化，不会发糊。
                     -->
-                    <Panel Name="PageHost" ClipToBounds="True" />
+                    <c:UiScaleHost Name="PageScale"
+                                   IsScalingEnabled="{Binding UiScalingEnabled}">
+                        <Panel Name="PageHost" ClipToBounds="True" />
+                    </c:UiScaleHost>
 
                     <!-- 轻提示 -->
                     <Border Classes="toast"

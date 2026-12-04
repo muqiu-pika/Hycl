@@ -152,6 +152,10 @@ public partial class MainViewModel : ObservableObject
 
         // 个性化背景：跟随设置页的背景图片/不透明度变化实时刷新主窗口背景层
         Settings.BackgroundChanged += (_, _) => ApplyBackgroundFromConfig();
+
+        // 界面等比缩放：设置项变化立即生效（主窗口据此重新应用缩放层）
+        Settings.UiScalingChanged += (_, enabled) => UiScalingEnabled = enabled;
+        UiScalingEnabled = services.Config.EnableUiScaling;
         ApplyBackgroundFromConfig();
         // 下载页底部任务条整块可点击，进入与悬浮图标相同的独立进度页
         Download.OpenProgressRequested += (_, _) => OpenDownloadProgress();
@@ -227,6 +231,13 @@ public partial class MainViewModel : ObservableObject
         _ = Launch.RefreshSkinsAsync();
         PerfTrace.Mark("main_vm_ctor_done");
     }
+
+    /// <summary>
+    /// 界面是否整体等比缩放（字体、图标、间距随窗口一起变化）。
+    /// 主窗口据此开关缩放层；改动立即生效，无需重启。
+    /// </summary>
+    [ObservableProperty]
+    private bool _uiScalingEnabled = true;
 
     /// <summary>是否显示右下角悬浮下载按钮：有任务在进行、不在下载页且未打开独立进度页。</summary>
     public bool ShowFloatingDownload =>

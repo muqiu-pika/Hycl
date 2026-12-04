@@ -180,6 +180,9 @@ public partial class SettingsPageViewModel : ObservableObject
     /// <summary>背景图片变化事件（主窗口订阅后刷新背景层）。</summary>
     public event EventHandler? BackgroundChanged;
 
+    /// <summary>「界面等比缩放」开关变化事件（主窗口订阅后立即重新应用缩放层）。</summary>
+    public event EventHandler<bool>? UiScalingChanged;
+
     /// <summary>UI 注入的背景图片选择器。</summary>
     public Func<Task<string?>>? ImagePicker { get; set; }
 
@@ -345,6 +348,9 @@ public partial class SettingsPageViewModel : ObservableObject
     private ToggleRowViewModel? _minimizeAfterLaunchRow;
     private ToggleRowViewModel? _showOutputRow;
     private ToggleRowViewModel? _animationsRow;
+
+    /// <summary>「界面等比缩放」开关（字体、图标、间距随窗口一起变化）。</summary>
+    private ToggleRowViewModel? _uiScalingRow;
 
     public SettingsPageViewModel(LauncherServices services, Action<string>? toast = null, Action? restartApp = null)
     {
@@ -744,7 +750,10 @@ public partial class SettingsPageViewModel : ObservableObject
                     config.AccentColor.Length == 0 ? "default" : config.AccentColor,
                     AccentSwatches.Select(swatch => (swatch.Id, swatch.Color)).ToArray()),
                 _animationsRow = new ToggleRowViewModel("启动动画", config.EnableAnimations),
-                new TextLineRowViewModel("主题色与界面主题实时生效；主题色选择「默认」恢复内置配色。")
+                _uiScalingRow = new ToggleRowViewModel("界面等比缩放", config.EnableUiScaling),
+                new TextLineRowViewModel("主题色与界面主题实时生效；主题色选择「默认」恢复内置配色。"),
+                new TextLineRowViewModel("「界面等比缩放」让字体、图标、间距随窗口大小一起变化，"
+                    + "窗口拉大后内容同步放大、不留大片空白；关掉则保持固定的设计稿尺寸。")
             ]),
             new SettingCardViewModel("背景图片",
             [
@@ -1487,6 +1496,13 @@ public partial class SettingsPageViewModel : ObservableObject
         if (_animationsRow is not null)
         {
             config.EnableAnimations = _animationsRow.IsOn;
+        }
+
+        if (_uiScalingRow is not null && config.EnableUiScaling != _uiScalingRow.IsOn)
+        {
+            config.EnableUiScaling = _uiScalingRow.IsOn;
+            // 立即生效：主窗口订阅后重新应用缩放层，无需重启
+            UiScalingChanged?.Invoke(this, config.EnableUiScaling);
         }
 
         // 游戏内设置：首启动写入 options.txt 的取值
