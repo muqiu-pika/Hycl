@@ -25,7 +25,7 @@
                 CornerRadius="10"
                 ClipToBounds="True"
                 Background="{DynamicResource AppBackdropBrush}">
-            <Grid Name="RootGrid" RowDefinitions="48,*">
+            <Grid RowDefinitions="48,*">
                 <!-- 个性化背景图片层：贴在最底层，所有页面卡片浮在其上；
                      不透明度由设置页控制，未设置时隐藏。
                      背景铺满 ~900×570 窗口：DecodeWidth 必须高于默认 128，否则必然糊。 -->
@@ -36,17 +36,13 @@
                              Opacity="{Binding BackgroundImageOpacity}"
                              Url="{Binding BackgroundImage}" />
                 <!-- ===== 标题栏：品牌 + 居中胶囊标签 + 窗口控制 ===== -->
-                <!-- 顶栏用 PageScaleHost 跟随页面区一起放大（ExplicitScale 由主窗口按整窗尺寸算出）。
-                     行高 48 是设计稿高度，放大后内容会超出该行 → 主窗口同步把行高改为
-                     48×倍率（RootGrid 第一行），否则放大后的顶栏会被裁掉。 -->
                 <Border Name="TitleBar"
                         Background="{DynamicResource TitleGradientBrush}"
                         PointerPressed="OnTitleBarPointerPressed"
                         PointerMoved="OnTitleBarPointerMoved"
                         PointerReleased="OnTitleBarPointerReleased"
                         PointerCaptureLost="OnTitleBarPointerCaptureLost">
-                    <c:PageScaleHost Name="TitleBarScale">
-                        <Grid ColumnDefinitions="*,Auto,*" Margin="19,0,10,0">
+                    <Grid ColumnDefinitions="*,Auto,*" Margin="19,0,10,0">
                         <StackPanel Orientation="Horizontal"
                                     Spacing="9"
                                     IsHitTestVisible="False"
@@ -95,8 +91,7 @@
                                 <c:HyclIcon Kind="close" Width="16" Height="16" Foreground="{DynamicResource TitleTabBrush}" />
                             </Button>
                         </StackPanel>
-                        </Grid>
-                    </c:PageScaleHost>
+                    </Grid>
                 </Border>
 
                 <!-- ===== 页面内容 + 轻提示 ===== -->
@@ -104,16 +99,8 @@
                     <!--
                         四个页面一次性挂到这里，之后只切换 IsVisible：
                         与“每次替换 Content”相比，避免了重新挂载导致的样式重算与模板重建。
-
-                        PageScaleHost 在最外层统一放大整页：页面里的字号/内边距/图标都是
-                        900×570 设计稿的固定值，高分辨率屏幕上窗口被拉大后固定值不变，
-                        内容就会缩在中间、周围全是留白。缩放层按窗口尺寸等比放大（上限 1.8），
-                        用布局变换而不是位图拉伸，字形依旧锐利。
                     -->
-                    <c:PageScaleHost Name="PageScale"
-                                     IsScalingEnabled="{Binding PageScalingEnabled}">
-                        <Panel Name="PageHost" ClipToBounds="True" />
-                    </c:PageScaleHost>
+                    <Panel Name="PageHost" ClipToBounds="True" />
 
                     <!-- 轻提示 -->
                     <Border Classes="toast"
