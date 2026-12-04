@@ -243,6 +243,17 @@ public sealed class LauncherConfig
         DownloadSource = null;
         OnlineManifestUrl = OnlineManifestUrl?.Trim() ?? "";
         InstanceFolders = NormalizeInstanceFolders(InstanceFolders);
+        // -1 = 不跟随；其余收敛到已知的资源类别，避免历史脏值把版本管理分区指到不存在的页
+        if (LastResourceCategory != -1
+            && LastResourceCategory is not ((int)Game.Comp.CompResourceType.Mod)
+            and not ((int)Game.Comp.CompResourceType.ModPack)
+            and not ((int)Game.Comp.CompResourceType.ResourcePack)
+            and not ((int)Game.Comp.CompResourceType.Shader)
+            and not ((int)Game.Comp.CompResourceType.DataPack)
+            and not ((int)Game.Comp.CompResourceType.World))
+        {
+            LastResourceCategory = -1;
+        }
         if (Theme is not ("light" or "dark"))
         {
             Theme = "light";

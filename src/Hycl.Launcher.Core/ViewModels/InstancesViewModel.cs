@@ -482,6 +482,19 @@ public sealed partial class InstancesViewModel : ObservableObject, IPageLifecycl
     /// <summary>当前分区键：overview/setup/modify/export/saves/screenshots/mods/resourcepacks/shaderpacks/schematics/servers。</summary>
     private string _sectionKey = "overview";
 
+    /// <summary>
+    /// 分区内容待重建：跟随下载页分类时版本页可能不在前台（实例列表已 Suspend），
+    /// 此时只记下分区、不扫目录，等回到版本页由 Activate 统一重建。
+    /// </summary>
+    private bool _sectionContentPending;
+
+    /// <summary>
+    /// 下载页选中的资源类别对应的分区键，等待「有可用实例」时落位：
+    /// 跟随请求到达时如果还没选实例（或该分区在当前实例上不可见），先记在这里，
+    /// 等实例就绪/能力刷新后再切过去，避免用户下载完资源回来发现分区没跟上。
+    /// </summary>
+    private string? _pendingSectionKey;
+
     public string InstanceSectionKey => _sectionKey;
 
     public bool IsOverviewSection => _sectionKey == "overview";
@@ -1873,12 +1886,17 @@ public sealed partial class InstancesViewModel : ObservableObject, IPageLifecycl
         }
 
         _ = ReloadSavesAsync();
-        if (!_contentSuspended)
+
+        // 离开期间可能挂起了新的资源分区（下载页切分类）：回到版本页时先落位
+        ApplyPendingSectionIfReady();
+
+        if (!_contentSuspended && !_sectionContentPending)
         {
             return;
         }
 
         _contentSuspended = false;
+        _sectionContentPending = false;
         RefreshSectionContent();
     }
 
@@ -2428,6 +2446,13 @@ public sealed partial class InstancesViewModel : ObservableObject, IPageLifecycl
         StatusMessage = "";
         _ = ReloadSavesAsync();
         RefreshInstanceCapabilities();
+
+        // 新实例的加载器/版本可能让挂起的资源分区变得可用（例如刚装完 Fabric 才有模组页）
+        if (ApplyPendingSectionIfReady())
+        {
+            _sectionContentPending = false;
+        }
+
         RefreshSectionContent();
     }
 
