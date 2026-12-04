@@ -77,6 +77,13 @@ public sealed class LauncherConfig
     public List<string> InstanceOrder { get; set; } = new();
 
     /// <summary>
+    /// 版本管理分区要跟随的社区资源类别（下载页最后选中的分区）：
+    /// 取 <see cref="Core.Game.Comp.CompResourceType"/> 的数值，-1 表示不跟随（停在概览）。
+    /// 用于「下载完资源后仍停在该资源对应的分区」，重启启动器后依旧生效。
+    /// </summary>
+    public int LastResourceCategory { get; set; } = -1;
+
+    /// <summary>
     /// 每个实例的累计启动次数，键为 versions 下的实例目录名（不区分大小写）。
     /// 只在检测到游戏窗口后累加，并随配置持久化（重启启动器不清零）。
     /// </summary>

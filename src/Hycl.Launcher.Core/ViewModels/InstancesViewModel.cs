@@ -559,10 +559,91 @@ public sealed partial class InstancesViewModel : ObservableObject, IPageLifecycl
             return;
         }
 
+        // 用户手动点分区：丢弃尚未落位的「跟随分类」，避免下次刷新时又把它抢回去
+        _pendingSectionKey = null;
         _sectionKey = key;
         NotifySection();
         RefreshSectionContent();
     }
+
+    /// <summary>
+    /// 下载页的社区资源分区变化（含首次进入）时同步版本管理分区：
+    /// 让「模组 / 资源包 / 光影 / 数据包 / 世界（存档）」这组分类在版本管理里始终跟随
+    /// 下载页当前选中的那一个——下载完资源回到版本管理仍是同一分区，不会掉回概览。
+    /// 版本页不在前台时只记分区，不触发目录扫描（回到版本页由 Activate 重建）。
+    /// </summary>
+    public void FollowResourceCategory(int category)
+    {
+        var key = SectionKeyForCategory(category);
+        if (key is null)
+        {
+            return;
+        }
+
+        // 还没选中实例或该分区在当前实例上不可见：先挂起，等实例/能力就绪后再落位
+        if (SelectedInstance is null || !IsSectionAvailable(key))
+        {
+            _pendingSectionKey = key;
+            return;
+        }
+
+        _pendingSectionKey = null;
+        if (_sectionKey == key)
+        {
+            return;
+        }
+
+        _sectionKey = key;
+        NotifySection();
+        if (_contentSuspended)
+        {
+            _sectionContentPending = true;
+            return;
+        }
+
+        RefreshSectionContent();
+    }
+
+    /// <summary>把挂起的分区落位（实例就绪/能力刷新后调用）；返回是否真的切换了分区。</summary>
+    private bool ApplyPendingSectionIfReady()
+    {
+        var key = _pendingSectionKey;
+        if (key is null || SelectedInstance is null || !IsSectionAvailable(key))
+        {
+            return false;
+        }
+
+        _pendingSectionKey = null;
+        if (_sectionKey == key)
+        {
+            return false;
+        }
+
+        _sectionKey = key;
+        NotifySection();
+        return true;
+    }
+
+    /// <summary>资源类别 → 版本管理分区键；与资源管理无关的类别（整合包/收藏夹等）返回 null。</summary>
+    private static string? SectionKeyForCategory(int category) => category switch
+    {
+        (int)CompResourceType.Mod => "mods",
+        (int)CompResourceType.ResourcePack => "resourcepacks",
+        (int)CompResourceType.Shader => "shaderpacks",
+        (int)CompResourceType.DataPack => "datapacks",
+        // 世界存档在版本管理里叫「存档」，落点就是 saves 目录
+        (int)CompResourceType.World => "saves",
+        _ => null
+    };
+
+    /// <summary>该分区在当前实例上是否可见/可进入（与左侧导航的可见性判定保持一致）。</summary>
+    private bool IsSectionAvailable(string key) => key switch
+    {
+        "mods" => SupportsMods,
+        "shaderpacks" => SupportsShaderPacks,
+        "datapacks" => SupportsDataPacks,
+        _ => true
+    };
 
     /// <summary>展开/收起文件夹下拉菜单。</summary>
     [RelayCommand]
@@ -992,6 +1073,13 @@ public sealed partial class InstancesViewModel : ObservableObject, IPageLifecycl
 
             // 列表刷新后实例的加载器信息可能变了（刚装完 Forge/Iris 等）：同步分区可见性
             RefreshInstanceCapabilities();
+
+            // 刷新前挂起的「跟随下载页分类」在这里落位（实例已就绪、能力已刷新）
+            ApplyPendingSectionIfReady();
+
+            // 刷新过程中分区可能被跟随请求改到别的分区：重新按当前分区准备内容，
+            // 否则会停在旧分区的目录列表上（Configure 的是旧 key 对应的目录）
+            _sectionContentPending = false;
             RefreshSectionContent();
         }
         catch (Exception ex)
@@ -1180,10 +1268,25 @@ public sealed partial class InstancesViewModel : ObservableObject, IPageLifecycl
         _ = ApplySearchAsync();
     }
 
+    /// <summary>
+    /// 搜索框回车：立即结算一次搜索（跳过 300ms 防抖，跨文件夹扫描也马上发起）。
+    /// 输入过程本来就是即时过滤，回车只是把「还在等待」的那一步提前做完，
+    /// 与 PCL-CE / HMCL 的搜索框回车语义一致。
+    /// </summary>
+    [RelayCommand]
+    private void SubmitSearch()
+    {
+        OnPropertyChanged(nameof(InstanceCountText));
+        _ = ApplySearchAsync(immediate: true);
+    }
+
     partial void OnIsCrossFolderSearchChanged(bool value) => _ = ApplySearchAsync();
 
     /// <summary>先即时过滤当前文件夹，再在 300ms 防抖后扫描其它文件夹（跨文件夹搜索）。</summary>
-    private async Task ApplySearchAsync()
+    /// <param name="immediate">
+    /// true 表示跳过防抖（搜索框回车）：立刻扫其它文件夹，不等定时器。
+    /// </param>
+    private async Task ApplySearchAsync(bool immediate = false)
     {
         _searchDebounceCts?.Cancel();
         _searchDebounceCts?.Dispose();

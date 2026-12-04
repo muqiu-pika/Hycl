@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using System.Collections.ObjectModel;
+using Hycl.Launcher.Core.Game.Comp;
 using Hycl.Launcher.Core.Services;
 using Hycl.Launcher.Core.ViewModels.Pages;
 
@@ -120,6 +121,8 @@ public partial class MainViewModel : ObservableObject
             SelectedTabIndex = 1;
             Download.OpenCompSection(type, gameVersion, loaderLabel, instanceId);
         };
+        // 下载页换了社区资源分区 → 版本管理分区跟着切（并记住，供重启后恢复）
+        Download.ResourceCategoryChanged += (_, type) => _ = FollowResourceCategoryAsync(type);
         PerfTrace.Mark("instances_vm_ctor_done");
         Localization.SetLanguage(services.Config.UiLanguage);
         RebuildLocalizedChrome();
@@ -228,6 +231,31 @@ public partial class MainViewModel : ObservableObject
     /// <summary>是否显示右下角悬浮下载按钮：有任务在进行、不在下载页且未打开独立进度页。</summary>
     public bool ShowFloatingDownload =>
         Download.Install.IsInstalling && SelectedTabIndex != 1 && !IsDownloadProgressOpen;
+
+    /// <summary>
+    /// 下载页选中的社区资源类别变化时调用：版本管理分区跟随该类别，并持久化到配置，
+    /// 这样「下载完资源再回到版本管理」看到的就是同一分区（重启启动器后也一致）。
+    /// </summary>
+    private async Task FollowResourceCategoryAsync(CompResourceType type)
+    {
+        Instances.FollowResourceCategory((int)type);
+
+        var value = (int)type;
+        if (_services.Config.LastResourceCategory == value)
+        {
+            return;
+        }
+
+        _services.Config.LastResourceCategory = value;
+        try
+        {
+            await _services.ConfigStore.SaveAsync().ConfigureAwait(true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // 只影响下次启动的恢复，不影响本次跟随
+        }
+    }
 
     /// <summary>悬浮下载按钮的悬停提示：阶段 + 任务名 + 总进度。</summary>
     public string FloatingDownloadTip
@@ -411,6 +439,8 @@ public partial class MainViewModel : ObservableObject
 
         if (value == 2)
         {
+            // 进入版本管理前先对齐分区：下载完资源回来仍停在同一个资源分区（不会掉回概览）
+            Instances.FollowResourceCategory(_services.Config.LastResourceCategory);
             _ = Instances.RefreshAsync();
         }
 

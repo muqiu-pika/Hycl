@@ -134,6 +134,12 @@ public partial class DownloadPageViewModel : ObservableObject, IPageLifecycle, I
     public CompSectionViewModel? ActiveCompSection =>
         SelectedSection?.Section as CompSectionViewModel;
 
+    /// <summary>
+    /// 社区资源分区变化（切分区 / 从实例列表进入 / 收藏夹打开）时向外通报，
+    /// 让版本管理分区跟随下载页当前选中的资源类别。
+    /// </summary>
+    public event EventHandler<CompResourceType>? ResourceCategoryChanged;
+
     public FavoritesSectionViewModel? ActiveFavoritesSection =>
         SelectedSection?.Section as FavoritesSectionViewModel;
 
@@ -294,6 +300,12 @@ public partial class DownloadPageViewModel : ObservableObject, IPageLifecycle, I
         if (IsFavoritesSection)
         {
             FavoritesSection.Refresh();
+        }
+
+        // 通报当前资源类别：版本管理分区据此跟随（下载完资源回来仍停在同一分区）
+        if (ActiveCompSection is { } active)
+        {
+            ResourceCategoryChanged?.Invoke(this, active.Type);
         }
     }
 
