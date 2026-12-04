@@ -15,6 +15,13 @@
             <Setter Property="Margin" Value="0,0,-15,0" />
         </Style>
 
+        <!-- 加载器卡片按钮：禁用（获取配置中 / 暂无对应资源 / 与已选项冲突）时
+             不再显示手型光标，整体降为灰字，让「点了没反应」变成「看着就点不了」 -->
+        <Style Selector="Button.loader-card-btn:disabled">
+            <Setter Property="Cursor" Value="Arrow" />
+            <Setter Property="Opacity" Value="0.55" />
+        </Style>
+
         <!-- 详情页版本/加载器胶囊：默认透明文字按钮，选中为主色实心（对齐 PCL-CE 的版本标签行） -->
         <Style Selector="Button.version-chip">
             <Setter Property="Background" Value="Transparent" />
@@ -297,12 +304,16 @@
                                                             CornerRadius="10"
                                                             Padding="12,9"
                                                             Margin="0,0,0,2">
+                                                        <!-- 「获取配置中」与「暂无对应资源」不响应点击：
+                                                             前者进去只有转圈，后者进去是空列表 -->
                                                         <Button Background="Transparent"
                                                                 BorderThickness="0"
                                                                 Padding="0"
                                                                 HorizontalAlignment="Stretch"
                                                                 HorizontalContentAlignment="Stretch"
+                                                                Classes="loader-card-btn"
                                                                 Cursor="Hand"
+                                                                IsEnabled="{Binding IsSelectable}"
                                                                 Command="{Binding $parent[UserControl].((vm:DownloadPageViewModel)DataContext).Wizard.OpenLoaderCardCommand}"
                                                                 CommandParameter="{Binding}">
                                                             <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="10">

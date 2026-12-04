@@ -201,9 +201,10 @@
                             </StackPanel>
                         </Button>
 
-                        <!-- 档案列表独立滚动：档案较多时只滚列表，返回与创建入口始终可见。
-                             右键菜单提供「批量管理」入口（多选后批量删除） -->
-                        <ScrollViewer MaxHeight="264"
+                        <!-- 档案列表独立滚动：档案较多时只滚列表，「返回玩家」始终可见。
+                             右键菜单提供「批量管理」入口（多选后批量删除）。
+                             新增账号统一走首页的「添加账号」，这里不再放创建入口。 -->
+                        <ScrollViewer MaxHeight="300"
                                       VerticalScrollBarVisibility="Auto"
                                       HorizontalScrollBarVisibility="Disabled">
                             <ScrollViewer.ContextMenu>
@@ -289,14 +290,8 @@
                             </ItemsControl>
                         </ScrollViewer>
 
-                        <!-- 批量管理模式：底部操作条替换「创建新档案」 -->
-                        <Button Classes="new-profile" Command="{Binding NewProfileCommand}"
-                                IsVisible="{Binding !IsProfilesMultiSelect}">
-                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                <c:HyclIcon Kind="user-plus" Width="15" Height="15" />
-                                <TextBlock Text="创建新档案" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
+                        <!-- 批量管理模式下的底部操作条（原「创建新档案」入口已移除：
+                             加账号统一走首页的「添加账号」，档案列表只负责切换与管理） -->
                         <StackPanel IsVisible="{Binding IsProfilesMultiSelect}" Spacing="8">
                             <TextBlock Text="已选择档案用于批量删除（删除后需重新登录正版/皮肤站账号）"
                                        FontSize="11"

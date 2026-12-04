@@ -2602,23 +2602,6 @@ public partial class LaunchPageViewModel : ObservableObject, IPageLifecycle, IBa
         LeftPanelTitle = "玩家";
     }
 
-    [RelayCommand]
-    private void NewProfile()
-    {
-        var sequence = _services.Accounts.Accounts.Count + 1;
-        var name = $"Player{sequence}";
-        while (_services.Accounts.Accounts.Any(x => x.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
-        {
-            sequence++;
-            name = $"Player{sequence}";
-        }
-
-        _services.Accounts.AddOffline(name);
-        _ = _services.Accounts.SaveAsync();
-        BuildProfiles();
-        _toast?.Invoke($"已创建新的离线档案：{name}");
-    }
-
     /// <summary>打开离线皮肤选择弹窗（正版/皮肤站账号的皮肤自动获取，不在此更换）。</summary>
     [RelayCommand]
     private void ChangeSkin()

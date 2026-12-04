@@ -151,6 +151,7 @@ public partial class LoaderCardViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowEmptyState))]
     [NotifyPropertyChangedFor(nameof(ShowRetryButton))]
+    [NotifyPropertyChangedFor(nameof(IsSelectable))]
     private bool _isLoading;
 
     [ObservableProperty]
@@ -190,12 +191,14 @@ public partial class LoaderCardViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowEmptyState))]
     [NotifyPropertyChangedFor(nameof(ShowRetryButton))]
+    [NotifyPropertyChangedFor(nameof(IsSelectable))]
     private bool _isEmpty;
 
     /// <summary>上一次获取因网络原因失败：卡片与子页面据此给出"配置获取失败，请刷新重试"。</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowEmptyState))]
     [NotifyPropertyChangedFor(nameof(ShowRetryButton))]
+    [NotifyPropertyChangedFor(nameof(IsSelectable))]
     private bool _isFailed;
 
     /// <summary>子页面空状态：加载完成且没有对应资源。</summary>
@@ -204,8 +207,18 @@ public partial class LoaderCardViewModel : ObservableObject
     /// <summary>子页面失败状态：展示"刷新重试"按钮。</summary>
     public bool ShowRetryButton => IsFailed && !IsLoading;
 
+    /// <summary>
+    /// 卡片当前是否可点击进入版本选择。
+    /// 「获取配置中」（还在请求）与「暂无对应资源」（请求成功但为空）都不该进得去——
+    /// 前者进去只会看到转圈，后者进去是空列表，都是无效点击。
+    /// 冲突卡片同样不可点（与已选主加载器互斥）。
+    /// 注意：失败态仍允许点击，因为卡片上另有「重试」按钮，由它负责重新拉取。
+    /// </summary>
+    public bool IsSelectable => !IsLoading && !IsConflicted && !ShowEmptyState;
+
     /// <summary>与其他已选主加载器冲突：状态字显示"与 X 冲突"并禁止进入版本选择。</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSelectable))]
     private bool _isConflicted;
 
     /// <summary>版本列表是否已成功加载过（用于区分"加载中"与"可下载"）。</summary>
@@ -1095,6 +1108,14 @@ public partial class InstallWizardViewModel : ObservableObject
         if (card.IsConflicted)
         {
             _toast?.Invoke($"已选择 {SelectedLoaderName}，与 {card.Title} 冲突，无法同时安装");
+            return;
+        }
+
+        // 界面已按 IsSelectable 禁用按钮，这里再兜一层：
+        // 「获取配置中」进去只有转圈、「暂无对应资源」进去是空列表，都是无效点击。
+        // 失败态不拦——失败时卡片上有「重试」按钮，由它负责重新拉取。
+        if (card.IsLoading || card.ShowEmptyState)
+        {
             return;
         }
 
