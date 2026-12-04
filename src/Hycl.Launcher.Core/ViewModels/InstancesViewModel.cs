@@ -1305,7 +1305,11 @@ public sealed partial class InstancesViewModel : ObservableObject, IPageLifecycl
 
         try
         {
-            await Task.Delay(300, cts.Token).ConfigureAwait(true);
+            // 回车提交：跳过防抖等待，直接进入扫描；输入过程仍按 300ms 防抖合并击键
+            if (!immediate)
+            {
+                await Task.Delay(300, cts.Token).ConfigureAwait(true);
+            }
         }
         catch (OperationCanceledException)
         {

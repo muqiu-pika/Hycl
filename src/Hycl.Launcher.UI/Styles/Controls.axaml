@@ -1161,7 +1161,9 @@
         <Setter Property="Margin" Value="0,24" />
     </Style>
 
-    <Style Selector="TextBox.stext">
+    <!-- 用 :is(TextBox) 而非 TextBox：选择器默认只匹配精确类型，
+         这样派生出来的 SearchBox（带回车提交）也能沿用同一套输入框外观 -->
+    <Style Selector=":is(TextBox).stext">
         <Setter Property="MinHeight" Value="32" />
         <Setter Property="Padding" Value="10,4" />
         <Setter Property="FontSize" Value="13" />
@@ -1171,7 +1173,7 @@
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="CornerRadius" Value="6" />
     </Style>
-    <Style Selector="TextBox.stext:focus">
+    <Style Selector=":is(TextBox).stext:focus">
         <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource PrimaryBrush}" />
     </Style>

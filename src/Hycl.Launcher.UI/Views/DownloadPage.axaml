@@ -627,8 +627,10 @@
                                         Padding="12,9">
                                     <StackPanel Spacing="8">
                                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                                            <TextBox PlaceholderText="搜索社区资源…"
-                                                     Text="{Binding ActiveCompSection.SearchText, Mode=TwoWay}" />
+                                            <!-- 带回车提交：输入名字后直接按回车即可搜索 -->
+                                            <c:SearchBox PlaceholderText="搜索社区资源…（回车搜索）"
+                                                        Text="{Binding ActiveCompSection.SearchText, Mode=TwoWay}"
+                                                        SubmitCommand="{Binding ActiveCompSection.SearchFromStartCommand}" />
                                             <Button Grid.Column="1"
                                                     Classes="mc-btn line-btn"
                                                     Command="{Binding ActiveCompSection.SearchFromStartCommand}">

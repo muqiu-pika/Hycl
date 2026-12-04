@@ -193,13 +193,14 @@
                         </Border>
                     </Popup>
 
-                    <!-- 搜索：点图标展开，可勾选跨文件夹搜索 -->
-                    <TextBox Text="{Binding SearchText, Mode=TwoWay}"
-                             PlaceholderText="搜索实例名称 / 版本 / 加载器"
-                             IsVisible="{Binding IsSearchOpen}"
-                             FontSize="11.5"
-                             MinHeight="30"
-                             Padding="8,4" />
+                    <!-- 搜索：点图标展开，可勾选跨文件夹搜索；回车立即结算（不必等 300ms 防抖） -->
+                    <c:SearchBox Text="{Binding SearchText, Mode=TwoWay}"
+                                 PlaceholderText="搜索实例名称 / 版本 / 加载器（回车搜索）"
+                                 SubmitCommand="{Binding SubmitSearchCommand}"
+                                 IsVisible="{Binding IsSearchOpen}"
+                                 FontSize="11.5"
+                                 MinHeight="30"
+                                 Padding="8,4" />
                     <CheckBox Content="跨文件夹搜索"
                               IsChecked="{Binding IsCrossFolderSearch, Mode=TwoWay}"
                               IsVisible="{Binding IsSearchOpen}"

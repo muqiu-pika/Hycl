@@ -856,6 +856,21 @@ public sealed partial class InstanceFilesViewModel : ObservableObject
         ApplyFilter();
     }
 
+    /// <summary>
+    /// 搜索框回车：本列表是即时过滤（输入即在本地筛选，不发网络请求），
+    /// 回车把分页归位到第一页并重算一次过滤/计数，行为与点击「全部」一致，
+    /// 让「敲完名字按回车」得到确定的结果。
+    /// </summary>
+    [RelayCommand]
+    private void SubmitSearch()
+    {
+        _currentPage = 1;
+        ApplyFilter();
+        StatusMessage = Items.Count == 0 && SearchText.Trim().Length > 0
+            ? $"没有匹配「{SearchText.Trim()}」的资源"
+            : StatusMessage;
+    }
+
     partial void OnSelectedSortChanged(string value)
     {
         _currentPage = 1;
