@@ -14,7 +14,8 @@ public sealed record ModrinthHashMatch(
     string Sha1,
     string? Sha512,
     string DownloadUrl,
-    DateTimeOffset? DatePublished);
+    DateTimeOffset? DatePublished,
+    string VersionNumber = "");
 
 /// <summary>按 SHA-1 反查到的「该文件对应的最新兼容版本」（用于本地内容更新检测）。</summary>
 public sealed record ModrinthLatestFile(
@@ -418,7 +419,8 @@ public sealed partial class ModrinthClient(CompRequester requester)
                     file.Hashes?["sha1"] ?? hash,
                     file.Hashes?.GetValueOrDefault("sha512"),
                     file.Url,
-                    version.DatePublished);
+                    version.DatePublished,
+                    version.VersionNumber ?? "");
             }
         }
 

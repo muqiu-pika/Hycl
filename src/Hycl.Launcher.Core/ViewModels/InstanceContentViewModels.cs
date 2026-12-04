@@ -556,8 +556,20 @@ public sealed partial class InstanceFilesViewModel : ObservableObject
             item.IconUrl = entry.IconUrl;
         }
 
-        var updateAvailable = entry.LatestVersionId.Length > 0
-                              && !entry.LatestVersionId.Equals(entry.InstalledVersionId, StringComparison.OrdinalIgnoreCase);
+        // 与联网路径共用同一套判据：光靠「版本 Id 不同」会把
+        // 「3.8.0 → 3.8.0+forge」「6.2.3 → 5.6.3」这类假更新/降级一起当成可更新。
+        var updateAvailable = DecideUpdate(
+            installedVersionName: entry.InstalledVersionName,
+            installedVersionId: entry.InstalledVersionId,
+            installedPublished: entry.InstalledPublishedTicks > 0
+                ? new DateTimeOffset(entry.InstalledPublishedTicks, TimeSpan.Zero)
+                : null,
+            candidateVersionName: entry.LatestVersionName,
+            candidateVersionId: entry.LatestVersionId,
+            candidatePublished: entry.LatestPublishedTicks > 0
+                ? new DateTimeOffset(entry.LatestPublishedTicks, TimeSpan.Zero)
+                : null,
+            out _);
         item.IsUpdateAvailable = updateAvailable;
         item.LatestVersion = updateAvailable ? entry.LatestVersionName : "";
     }
@@ -1280,7 +1292,12 @@ public sealed partial class InstanceFilesViewModel : ObservableObject
             // 先按路径建索引再匹配：foreach 内 FirstOrDefault 线性扫描是 O(n²)
             // （500 mod × 500 条 = 25 万次 4 字段比对）。
             var cacheKey = ContentInsightCache.MakeKey(_directory, _resourceType?.ToString() ?? "local");
-            var cachedSnapshot = ContentInsightCache.Load(_services.Paths.CacheDirectory, cacheKey);
+            var loadedSnapshot = ContentInsightCache.Load(_services.Paths.CacheDirectory, cacheKey);
+            // 旧格式缓存（没有版本号/发布时刻字段）无法做语义判定，直接当作无缓存重查一次，
+            // 否则「6.2.3 → 5.6.3」这类假更新会从旧缓存里继续显示出来。
+            var cachedSnapshot = ContentInsightCache.IsCurrentSchema(loadedSnapshot)
+                ? loadedSnapshot
+                : new ContentInsightSnapshot();
             var cachedByPath = cachedSnapshot.Entries
                 .GroupBy(entry => entry.Path, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
@@ -1403,11 +1420,18 @@ public sealed partial class InstanceFilesViewModel : ObservableObject
                         {
                             Source = "Modrinth",
                             ProjectId = match.ProjectId,
-                            InstalledVersionId = match.VersionId
+                            InstalledVersionId = match.VersionId,
+                            InstalledVersionName = match.VersionNumber,
+                            InstalledPublished = match.DatePublished
                         };
                         var updateAvailable = false;
                         if (latest is not null && latest.TryGetValue(hash.Sha1, out var newest))
                         {
+                            // 关键：先把「最新」记下来，再由 DecideUpdate 用版本号语义判定是否真的更新。
+                            // 之前只看 Id 不同 + 日期更新，于是
+                            // ① 已装 6.2.3 会被提示更新到 5.6.3（接口按 loaders 过滤后返回了另一个
+                            //    加载器侧更旧的版本，但它的发布日期更晚）；
+                            // ② 已装 3.8.0 会被提示更新到 3.8.0+forge（SemVer 构建元数据，同一版本）。
                             state.LatestVersionId = newest.VersionId;
                             state.LatestVersionName = newest.VersionNumber.Length > 0
                                 ? newest.VersionNumber
@@ -1415,12 +1439,19 @@ public sealed partial class InstanceFilesViewModel : ObservableObject
                             state.LatestFileName = newest.FileName;
                             state.LatestDownloadUrl = newest.DownloadUrl;
                             state.LatestSha1 = newest.Sha1;
-                            // 对齐 PCL-CE：版本不同且发布日期确实更新才计为可更新
-                            //（装了比“最新”还新的测试版时不误报）
-                            updateAvailable = newest.VersionId != match.VersionId
-                                              && (match.DatePublished is null
-                                                  || newest.DatePublished is null
-                                                  || newest.DatePublished > match.DatePublished);
+                            state.LatestPublished = newest.DatePublished;
+                            updateAvailable = DecideUpdate(
+                                installedVersionName: match.VersionNumber,
+                                installedVersionId: match.VersionId,
+                                installedPublished: match.DatePublished,
+                                candidateVersionName: newest.VersionNumber,
+                                candidateVersionId: newest.VersionId,
+                                candidatePublished: newest.DatePublished,
+                                out var rejectReason);
+                            if (!updateAvailable && rejectReason.Length > 0)
+                            {
+                                _services.Logger.Info($"[更新检测] {item.FileName} 不计为可更新：{rejectReason}");
+                            }
                         }
 
                         working[hash.Sha1] = state;
@@ -1433,24 +1464,41 @@ public sealed partial class InstanceFilesViewModel : ObservableObject
                             Source = "CurseForge",
                             ProjectId = info.ProjectId.ToString(),
                             InstalledVersionId = info.File.Id,
+                            InstalledVersionName = InstalledVersionNameOf(info.File),
+                            InstalledPublished = info.File.ReleaseDate,
                             FromCf = true
                         };
                         var updateAvailable = false;
-                        if (info.LatestCompatible is { } newest
-                            && newest.Id != info.File.Id
-                            // 对齐 PCL-CE：发布日期必须真的更新，安装文件比“最新”还新时不误报
-                            && (info.File.ReleaseDate is null
-                                || newest.ReleaseDate is null
-                                || newest.ReleaseDate > info.File.ReleaseDate))
+                        if (info.LatestCompatible is { } newest)
                         {
-                            state.LatestVersionId = newest.Id;
-                            state.LatestVersionName = newest.DisplayName.Length > 0
-                                ? newest.DisplayName
-                                : Path.GetFileNameWithoutExtension(newest.FileName);
-                            state.LatestFileName = newest.FileName;
-                            state.LatestDownloadUrl = newest.DownloadUrls.FirstOrDefault() ?? "";
-                            state.LatestSha1 = newest.Hash ?? "";
-                            updateAvailable = true;
+                            // CurseForge 的 CompFile.Version 在 BuildFile 里是空的（CF 没有独立版本号字段），
+                            // 只能用文件名里的版本段做语义比较；解析不出来时回退发布日期。
+                            var installedName = InstalledVersionNameOf(info.File);
+                            var candidateName = InstalledVersionNameOf(newest);
+                            updateAvailable = DecideUpdate(
+                                installedVersionName: installedName,
+                                installedVersionId: info.File.Id,
+                                installedPublished: info.File.ReleaseDate,
+                                candidateVersionName: candidateName,
+                                candidateVersionId: newest.Id,
+                                candidatePublished: newest.ReleaseDate,
+                                out var rejectReason);
+                            if (!updateAvailable && rejectReason.Length > 0)
+                            {
+                                _services.Logger.Info($"[更新检测] {item.FileName} 不计为可更新：{rejectReason}");
+                            }
+
+                            if (updateAvailable)
+                            {
+                                state.LatestVersionId = newest.Id;
+                                state.LatestVersionName = newest.DisplayName.Length > 0
+                                    ? newest.DisplayName
+                                    : Path.GetFileNameWithoutExtension(newest.FileName);
+                                state.LatestPublished = newest.ReleaseDate;
+                                state.LatestFileName = newest.FileName;
+                                state.LatestDownloadUrl = newest.DownloadUrls.FirstOrDefault() ?? "";
+                                state.LatestSha1 = newest.Hash ?? "";
+                            }
                         }
 
                         working[hash.Sha1] = state;
@@ -1539,8 +1587,11 @@ public sealed partial class InstanceFilesViewModel : ObservableObject
                     ProjectId = state.ProjectId,
                     IconUrl = state.IconUrl,
                     InstalledVersionId = state.InstalledVersionId,
+                    InstalledVersionName = state.InstalledVersionName,
+                    InstalledPublishedTicks = state.InstalledPublished?.UtcTicks ?? 0,
                     LatestVersionId = state.LatestVersionId,
                     LatestVersionName = state.LatestVersionName,
+                    LatestPublishedTicks = state.LatestPublished?.UtcTicks ?? 0,
                     LatestFileName = state.LatestFileName,
                     LatestDownloadUrl = state.LatestDownloadUrl,
                     LatestSha1 = state.LatestSha1,
@@ -1601,14 +1652,98 @@ public sealed partial class InstanceFilesViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// 判断「候选版本」是否真的比「已装版本」新。判据优先级：
+    /// <list type="number">
+    /// <item>版本号语义比较（<see cref="ModVersionComparer"/>）：能比较就以它为准——
+    /// 这一条同时挡住「6.2.3 → 5.6.3 降级」和「3.8.0 → 3.8.0+forge 假更新」。</item>
+    /// <item>版本号解析不出来时，才回退「版本 Id 不同 + 发布日期更晚」。</item>
+    /// </list>
+    /// </summary>
+    private static bool DecideUpdate(
+        string installedVersionName,
+        string installedVersionId,
+        DateTimeOffset? installedPublished,
+        string candidateVersionName,
+        string candidateVersionId,
+        DateTimeOffset? candidatePublished,
+        out string rejectReason)
+    {
+        rejectReason = "";
+
+        // 同一个版本 Id：无论如何都没有更新
+        if (candidateVersionId.Length > 0
+            && candidateVersionId.Equals(installedVersionId, StringComparison.OrdinalIgnoreCase))
+        {
+            rejectReason = $"版本相同（{candidateVersionId}）";
+            return false;
+        }
+
+        // ① 版本号语义比较
+        if (ModVersionComparer.Compare(candidateVersionName, installedVersionName) is { } comparison)
+        {
+            if (comparison <= 0)
+            {
+                rejectReason = comparison == 0
+                    ? $"版本号等价（{installedVersionName} ≡ {candidateVersionName}）"
+                    : $"候选版本更旧（已装 {installedVersionName}，候选 {candidateVersionName}）";
+                return false;
+            }
+
+            return true;
+        }
+
+        // ② 版本号不可比较（"latest"、纯日期串等）：按发布日期兜底，且必须真的更晚
+        if (installedPublished is { } older && candidatePublished is { } newer && newer > older)
+        {
+            return true;
+        }
+
+        rejectReason = "版本号无法比较且发布日期不晚于已装版本";
+        return false;
+    }
+
+    /// <summary>
+    /// 从 CurseForge 文件里取版本段用于语义比较：CF 的 <see cref="CompFile.Version"/> 为空，
+    /// 文件名形如 <c>IMBlocker-6.2.3-forge.jar</c>，取「第一段像版本号的部分」。
+    /// 取不到时返回空串，让判定回退到发布日期。
+    /// </summary>
+    private static string InstalledVersionNameOf(CompFile file)
+    {
+        if (file.Version.Length > 0)
+        {
+            return file.Version;
+        }
+
+        var stem = Path.GetFileNameWithoutExtension(file.FileName);
+        if (stem.Length == 0)
+        {
+            return "";
+        }
+
+        // 优先「字母 + 数字」分段里第一段符合 x.y(.z) 形态的片段
+        foreach (var token in stem.Split(['-', '_', '+', ' '], StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (char.IsDigit(token[0]) && token.Contains('.') && ModVersionComparer.Compare(token, "0") is not null)
+            {
+                return token;
+            }
+        }
+
+        return "";
+    }
+
     private sealed class LookupWorking
     {
         public string Source { get; set; } = "本地";
         public string ProjectId { get; set; } = "";
         public string IconUrl { get; set; } = "";
         public string InstalledVersionId { get; set; } = "";
+        public string InstalledVersionName { get; set; } = "";
+        public DateTimeOffset? InstalledPublished { get; set; }
         public string LatestVersionId { get; set; } = "";
         public string LatestVersionName { get; set; } = "";
+        public DateTimeOffset? LatestPublished { get; set; }
         public string LatestFileName { get; set; } = "";
         public string LatestDownloadUrl { get; set; } = "";
         public string LatestSha1 { get; set; } = "";
@@ -1621,8 +1756,15 @@ public sealed partial class InstanceFilesViewModel : ObservableObject
         ProjectId = entry.ProjectId,
         IconUrl = entry.IconUrl,
         InstalledVersionId = entry.InstalledVersionId,
+        InstalledVersionName = entry.InstalledVersionName,
+        InstalledPublished = entry.InstalledPublishedTicks > 0
+            ? new DateTimeOffset(entry.InstalledPublishedTicks, TimeSpan.Zero)
+            : null,
         LatestVersionId = entry.LatestVersionId,
         LatestVersionName = entry.LatestVersionName,
+        LatestPublished = entry.LatestPublishedTicks > 0
+            ? new DateTimeOffset(entry.LatestPublishedTicks, TimeSpan.Zero)
+            : null,
         LatestFileName = entry.LatestFileName,
         LatestDownloadUrl = entry.LatestDownloadUrl,
         LatestSha1 = entry.LatestSha1,
@@ -1640,8 +1782,11 @@ public sealed partial class InstanceFilesViewModel : ObservableObject
             ProjectId = state.ProjectId,
             IconUrl = state.IconUrl,
             InstalledVersionId = state.InstalledVersionId,
+            InstalledVersionName = state.InstalledVersionName,
+            InstalledPublishedTicks = state.InstalledPublished?.UtcTicks ?? 0,
             LatestVersionId = state.LatestVersionId,
             LatestVersionName = state.LatestVersionName,
+            LatestPublishedTicks = state.LatestPublished?.UtcTicks ?? 0,
             LatestFileName = state.LatestFileName,
             LatestDownloadUrl = state.LatestDownloadUrl,
             LatestSha1 = state.LatestSha1,

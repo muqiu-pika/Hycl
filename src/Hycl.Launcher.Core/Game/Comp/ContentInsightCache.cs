@@ -29,10 +29,19 @@ public sealed record ContentInsightEntry
     /// <summary>当前安装文件对应的版本 Id（Modrinth version id / CurseForge file id）。</summary>
     public string InstalledVersionId { get; init; } = "";
 
+    /// <summary>当前安装文件的版本号（Modrinth version_number / CF 文件名版本段），用于语义比较。</summary>
+    public string InstalledVersionName { get; init; } = "";
+
+    /// <summary>当前安装文件的发布时刻（UTC Ticks）；0 表示未知。</summary>
+    public long InstalledPublishedTicks { get; init; }
+
     public string LatestVersionId { get; init; } = "";
 
     /// <summary>最新兼容版本展示名（Modrinth version_number / CF displayName）。</summary>
     public string LatestVersionName { get; init; } = "";
+
+    /// <summary>候选版本的发布时刻（UTC Ticks）；0 表示未知，判定时回退版本号比较。</summary>
+    public long LatestPublishedTicks { get; init; }
 
     public string LatestFileName { get; init; } = "";
 
@@ -52,6 +61,9 @@ public sealed record ContentInsightEntry
 /// </summary>
 public sealed record ContentInsightSnapshot
 {
+    /// <summary>缓存格式版本（旧版本缓存不可用时按空快照处理，下一次检查会重建）。</summary>
+    public int Schema { get; init; }
+
     /// <summary>文件集签名（路径 + 大小 + 修改时间的有序哈希）。</summary>
     public string Signature { get; init; } = "";
 
@@ -65,6 +77,14 @@ public sealed record ContentInsightSnapshot
 /// <summary>按「实例内容目录 + 资源类型」为单位持久化洞察结果（存数据目录 cache，不污染游戏目录）。</summary>
 public static class ContentInsightCache
 {
+    /// <summary>
+    /// 缓存格式版本：字段结构变化时递增，旧缓存直接作废重建。
+    /// v2：新增 InstalledVersionName / InstalledPublishedTicks / LatestPublishedTicks
+    /// （更新判定改为版本号语义比较；旧缓存没有这些字段，留着会把
+    /// 「6.2.3 → 5.6.3」「3.8.0 → 3.8.0+forge」这类假更新继续显示出来）。
+    /// </summary>
+    private const int SchemaVersion = 2;
+
     private static readonly TimeSpan FreshTtl = TimeSpan.FromHours(24);
 
     private static readonly JsonSerializerOptions SerializerOptions = new(JsonSerializerDefaults.General);
@@ -154,6 +174,10 @@ public static class ContentInsightCache
         }
     }
 
+    /// <summary>缓存是否为当前格式且字段完整（旧格式没有版本号/发布时刻，无法做语义判定）。</summary>
+    public static bool IsCurrentSchema(ContentInsightSnapshot snapshot)
+        => snapshot.Schema == SchemaVersion;
+
     public static void Save(string cacheDirectory, string key, ContentInsightSnapshot snapshot)
     {
         try
@@ -162,7 +186,7 @@ public static class ContentInsightCache
             Directory.CreateDirectory(directory);
             var file = Path.Combine(directory, key + ".json");
             var temporary = file + ".tmp";
-            File.WriteAllText(temporary, JsonSerializer.Serialize(snapshot, SerializerOptions));
+            File.WriteAllText(temporary, JsonSerializer.Serialize(snapshot with { Schema = SchemaVersion }, SerializerOptions));
             File.Move(temporary, file, true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
